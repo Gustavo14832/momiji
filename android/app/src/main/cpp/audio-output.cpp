@@ -8,6 +8,7 @@
 #include <chiaki/thread.h>
 
 #include <oboe/Oboe.h>
+#include <android/api-level.h>
 
 #include <algorithm>
 #include <atomic>
@@ -54,6 +55,8 @@ struct AudioOutput
 	// AAudio streams get disconnected over and over on some devices (e.g. Rockchip TV boxes
 	// that play on HDMI and the speaker at once), OpenSL ES goes through AudioTrack, which copes
 	bool use_opensl = false;
+	bool enable_external_effects = false;
+	std::atomic<int32_t> effect_session_id{0};
 	// Picked by the app, e.g. HDMI instead of a controller's headphone jack, see android_chiaki_audio_output_set_device()
 	int32_t device_id = oboe::kUnspecified;
 	std::mutex stream_mutex;
@@ -78,6 +81,8 @@ struct AudioOutput
 // ao->stream_mutex must be locked
 static void open_stream(AudioOutput *ao)
 {
+	// Invalidate the old effects session before its stream is replaced.
+	ao->effect_session_id.store(0, std::memory_order_release);
 	if(ao->stream)
 	{
 		ao->stream->close();
@@ -93,12 +98,24 @@ static void open_stream(AudioOutput *ao)
 		->setChannelCount(ao->channels)
 		->setSampleRate(ao->rate)
 		->setCallback(&ao->stream_callback);
+	// External effects are only supported through AAudio on API 28+.
+	// The ordinary playback path remains available when effects cannot open.
+	const bool request_effects = ao->enable_external_effects && !ao->use_opensl
+		&& android_get_device_api_level() >= 28;
+	if(request_effects)
+		builder.setSessionId(oboe::SessionId::Allocate);
 	if(ao->device_id != oboe::kUnspecified)
 		builder.setDeviceId(ao->device_id); // OpenSL ES can't pick the device
 	else if(ao->use_opensl)
 		builder.setAudioApi(oboe::AudioApi::OpenSLES);
 
 	auto result = builder.openManagedStream(ao->stream);
+	if(result != oboe::Result::OK && request_effects)
+	{
+		CHIAKI_LOGW(ao->log, "Effect-compatible output unavailable, retrying ordinary audio");
+		builder.setSessionId(oboe::SessionId::None);
+		result = builder.openManagedStream(ao->stream);
+	}
 	if(result == oboe::Result::OK)
 		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream on device %d", (int)ao->stream->getDeviceId());
 	else
@@ -109,16 +126,35 @@ static void open_stream(AudioOutput *ao)
 
 	result = ao->stream->start();
 	if(result == oboe::Result::OK)
-		CHIAKI_LOGI(ao->log, "Audio Output started Oboe stream");
+	{
+		if(request_effects && ao->stream->getAudioApi() == oboe::AudioApi::AAudio)
+		{
+			const auto id = static_cast<int32_t>(ao->stream->getSessionId());
+			if(id > 0)
+				ao->effect_session_id.store(id, std::memory_order_release);
+		}
+		CHIAKI_LOGI(ao->log, "Audio output started: backend=%d rate=%d channels=%d format=%d effect_session=%d",
+			(int)ao->stream->getAudioApi(), (int)ao->stream->getSampleRate(),
+			(int)ao->stream->getChannelCount(), (int)ao->stream->getFormat(),
+			(int)ao->effect_session_id.load(std::memory_order_acquire));
+	}
 	else
 		CHIAKI_LOGE(ao->log, "Audio Output failed to start Oboe stream: %s", oboe::convertToText(result));
 }
 
-extern "C" void *android_chiaki_audio_output_new(ChiakiLog *log)
+extern "C" void *android_chiaki_audio_output_new(ChiakiLog *log, bool enable_external_effects)
 {
 	auto r = new AudioOutput();
 	r->log = log;
+	r->enable_external_effects = enable_external_effects;
 	return r;
+}
+
+extern "C" int32_t android_chiaki_audio_output_effect_session_id(void *audio_output)
+{
+	if(!audio_output)
+		return 0;
+	return reinterpret_cast<AudioOutput *>(audio_output)->effect_session_id.load(std::memory_order_acquire);
 }
 
 extern "C" void android_chiaki_audio_output_free(void *audio_output)
@@ -126,6 +162,7 @@ extern "C" void android_chiaki_audio_output_free(void *audio_output)
 	if(!audio_output)
 		return;
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	ao->effect_session_id.store(0, std::memory_order_release);
 	ao->stream = nullptr;
 	ao->old_streams.clear();
 	delete ao;
