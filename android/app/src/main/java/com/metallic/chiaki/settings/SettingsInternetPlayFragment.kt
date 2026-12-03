@@ -73,6 +73,12 @@ class SettingsInternetPlayFragment: PreferenceFragmentCompat(), TitleFragment
 				setIcon(R.drawable.ic_resolution)
 				setOnPreferenceClickListener { chooseQualityAway(); true }
 			})
+            accountCategory.addPreference(androidx.preference.SwitchPreferenceCompat(context).apply {
+                key = Preferences.AWAY_HEVC_VULKAN
+                setTitle(R.string.away_vulkan_title)
+                setSummary(R.string.away_vulkan_summary)
+                setDefaultValue(false)
+            })
 			if(preferences.qualityAway == Preferences.Quality.SHARP)
 				accountCategory.addPreference(Preference(context).apply {
 					title = getString(R.string.away_sharp_bitrate_title)

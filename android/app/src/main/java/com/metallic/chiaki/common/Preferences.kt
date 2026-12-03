@@ -58,6 +58,7 @@ class Preferences(context: Context)
 
 	companion object
 	{
+		const val AWAY_HEVC_VULKAN = "stream_away_hevc_vulkan"
 		val resolutionAll = Resolution.values()
 		/** Little data and delay, for a weak network and away from home */
 		private const val SMOOTH_BITRATE = 5000
@@ -243,6 +244,8 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putString(qualityKey, value.value).apply() }
 
 	/** For playing away from home, where the network is usually slower. Custom has the same values as at home. */
+	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, false)
+
 	val qualityAwayKey get() = "stream_quality_away"
 	var qualityAway: Quality
 		get() = Quality.fromValue(sharedPreferences.getString(qualityAwayKey, null)) ?: qualityAwayDefault
@@ -285,7 +288,8 @@ class Preferences(context: Context)
 	fun videoProfile(mac: MacAddress?, ps5: Boolean, away: Boolean): ConnectVideoProfile
 	{
 		val selected = if(away) qualityAway else mac?.let { consoleQuality(it) } ?: quality
-		val profile = videoProfile(selected, ps5)
+		val base = videoProfile(selected, ps5)
+        val profile = if (away && ps5 && awayHevcVulkan) base.copy(codec = Codec.CODEC_H265.codec) else base
 		return if(away && ps5 && selected == Quality.SHARP)
 			profile.copy(bitrate = awaySharpBitrate)
 		else profile

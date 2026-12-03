@@ -260,9 +260,20 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
 	}
 
+	private var vulkanOutput: VulkanOutput? = null
+
 	private fun setupVideoOutput() {
 		val prefs = Preferences(this)
 		viewModel.session.detachSurface()
+        val info = viewModel.session.connectInfo
+        if (info.ps5 && info.psnConsoleUid != null && prefs.awayHevcVulkan &&
+            info.videoProfile.codec == com.metallic.chiaki.lib.Codec.CODEC_H265) {
+            binding.surfaceView.visibility = View.VISIBLE
+            binding.debandSurfaceView.visibility = View.GONE
+            vulkanOutput = VulkanOutput(binding.surfaceView, viewModel.session, info.videoProfile)
+            vulkanOutput?.attach()
+            return
+        }
 		val upscale = prefs.upscalingEnabled && VideoRenderer.isUpscalingSupported(this)
 
 		if (prefs.debandingEnabled || upscale) {
@@ -644,6 +655,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			windowManager.defaultDisplay.mode.let { mode ->
 				format(R.string.stream_stats_display, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
 			},
+			vulkanOutput?.timing(),
 			upscalingStats(),
 			format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs),
 			format(R.string.stream_stats_recovery, stats.fecRecovered, stats.fecFailed, stats.referenceSubstituted, stats.decoderRejected),

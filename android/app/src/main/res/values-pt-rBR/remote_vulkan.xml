@@ -1,0 +1,5 @@
+<resources>
+    <string name="away_vulkan_title">HEVC com Vulkan (PS5)</string>
+    <string name="away_vulkan_summary">Usa HEVC SDR com apresentação Vulkan ao jogar longe de casa. Se o renderizador falhar, usa a superfície direta.</string>
+    <string name="away_vulkan_fallback">Vulkan indisponível · superfície direta</string>
+</resources>

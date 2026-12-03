@@ -1,0 +1,5 @@
+<resources>
+    <string name="away_vulkan_title">HEVC with Vulkan (PS5)</string>
+    <string name="away_vulkan_summary">Use hardware HEVC SDR with the Vulkan renderer for remote sessions. Falls back to the direct surface if unavailable.</string>
+    <string name="away_vulkan_fallback">Vulkan unavailable · direct surface</string>
+</resources>
