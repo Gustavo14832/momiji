@@ -85,6 +85,14 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	}
 
 	private val audioRouting = AudioRouting(input.context, input.preferences.controllerHeadphones) { session?.let { applyAudioRouting(it) } }
+	private val externalAudioEffects = ExternalAudioEffects(input.context)
+	private val effectsPoll = object : Runnable {
+		override fun run() {
+			val id = if(input.preferences.externalAudioEffects) session?.audioEffectSessionId() ?: 0 else 0
+			externalAudioEffects.refresh(id)
+			if(session != null) mainHandler.postDelayed(this, 500L)
+		}
+	}
 
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
@@ -101,6 +109,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	fun shutdown()
 	{
+		mainHandler.removeCallbacks(effectsPoll)
+		externalAudioEffects.close()
 		synchronized(psnLock) {
 			psnAttempt++
 			psnConnection?.cancel()
@@ -183,7 +193,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		}
 		try
 		{
-			startSession(Session(connectInfo, logManager.createNewFile().file.absolutePath, logVerbose))
+			startSession(Session(connectInfo, logManager.createNewFile().file.absolutePath, logVerbose,
+				externalAudioEffects = input.preferences.externalAudioEffects))
 		}
 		catch(e: CreateError)
 		{
@@ -201,6 +212,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		if(surface != null)
 			session.setSurface(surface)
 		this.session = session
+		mainHandler.removeCallbacks(effectsPoll)
+		mainHandler.post(effectsPoll)
 	}
 
 	private fun isCurrentPsnAttempt(attempt: Int) = synchronized(psnLock) { attempt == psnAttempt }
@@ -287,7 +300,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		{
 			val session = try
 			{
-				Session(connectInfo, null, logVerbose, connection, accountId)
+				Session(connectInfo, null, logVerbose, connection, accountId,
+					externalAudioEffects = input.preferences.externalAudioEffects)
 			}
 			catch(e: CreateError)
 			{
