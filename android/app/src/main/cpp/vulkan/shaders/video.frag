@@ -9,7 +9,7 @@ layout(push_constant) uniform PushConstants {
     vec4 uvRect;
     vec4 uvClamp;
     vec4 params;   // x = dither amplitude, y = frame counter, z = output mode, w = content peak nits
-    vec4 params2;  // x = SDR reference white nits, y = quarter turns clockwise to pre-rotate by
+    vec4 params2;  // x = SDR white nits, y = pre-rotation quarter turns, z = sRGB attachment
 } pc;
 
 layout(location = 0) in vec2 vUv;
@@ -74,5 +74,11 @@ void main() {
         color += n * amplitude;
     }
 
+    // Preserve the encoded video values across the attachment's automatic linear-to-sRGB write.
+    if (pc.params2.z > 0.5) {
+        vec3 encoded = clamp(color, 0.0, 1.0);
+        color = mix(pow((encoded + 0.055) / 1.055, vec3(2.4)), encoded / 12.92,
+                    lessThanEqual(encoded, vec3(0.04045)));
+    }
     outColor = vec4(color, 1.0);
 }

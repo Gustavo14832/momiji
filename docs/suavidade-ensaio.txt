@@ -1,0 +1,64 @@
+Suavidade em 1080p60 remoto — auditoria e ensaio reproduzível
+Momiji: f68d721ed001d6c04c8c7bad17cf5e215ac7f189. MiWire: 2af3807ef1635a0e16834c563fd38c9a952554af.
+C++17, Windows x64. Cenários sintéticos; sem console, Box, GPU Android e HDMI.
+Usamos run(Scenario) de cada projeto. Origem por modelo Sunshine. Sem presentAhead. Mesmo gerador e seeds 99/1234; as 20 fases variam o alinhamento da tela, não constituem 20 redes independentes. Cada execução simula 603 s; os primeiros 3 s são aquecimento, restam 600 s. A ordenação da saída do decoder é imposta pelo simulador.
+Campos: cenário, perfil, descartes por 10 min (média das fases), intervalos longos por 10 min (média), espera média ponderada pelos quadros exibidos em ms, maior espera em ms. Intervalo longo = imagem mantida por mais de uma atualização nos cenários abaixo. O timestamp de decisão no VSync é o ponto final.
+Cenários: 0 = 60/60, trânsito fixo 20 ms e jitter uniforme de até 4 ms; 1 = idem com 1% de chance de +25 ms por quadro; 2 = idem com 10% de +12 ms; 3 = origem 60 e painel 60000/1001 Hz.
+Momiji: 0 Balanced (ativo), 1 HostTimed + JitterBuffer::Balanced (apenas em simulação).
+0 0 0.00 0.00 9.66 19.58
+0 1 0.00 0.00 9.66 19.58
+1 0 229.00 229.05 22.31 32.83
+1 1 56.25 56.25 30.82 44.58
+2 0 0.00 0.05 20.94 32.08
+2 1 0.00 0.10 20.94 32.08
+3 0 35.35 0.00 22.73 32.87
+3 1 35.85 0.00 12.51 23.24
+MiWire: 0 Balanced, 1 MiBox60Hz + JitterBuffer::MiBox60Hz (apenas por callback neste ensaio).
+0 0 0.00 0.00 9.66 19.58
+0 1 0.00 0.00 9.66 19.58
+1 0 229.00 229.05 22.31 32.83
+1 1 233.80 214.70 22.00 42.27
+2 0 0.00 0.05 20.94 32.08
+2 1 12.95 13.00 20.77 32.08
+3 0 35.35 0.00 22.73 32.87
+3 1 35.95 0.00 10.30 20.63
+
+Reprodução: copie o programa abaixo. No Momiji, o diretório V é android/app/src/main/cpp/vulkan. No MiWire, V é app/src/main/jni/vulkan. Compile com c++ -std=c++17 -O2 -I$V -I$V/tests pacing-comparison.cpp $V/frame_pacer.cpp -o compare. Acrescente -DMIWIRE na segunda compilação. Execute os dois binários. Sementes idênticas podem gerar pequenas diferenças entre implementações da biblioteca C++.
+
+Programa utilizado:
+// Include each project's unmodified simulation harness, with its suite entry point renamed.
+#define main project_test_main
+#include "frame_pacer_test.cpp"
+#undef main
+#include <iostream>
+#include <iomanip>
+int main() {
+    for (int scene = 0; scene < 4; ++scene) {
+        for (int profile = 0; profile < 2; ++profile) {
+            double shown=0, skips=0, gaps=0, wait=0, maxWait=0;
+            for (int phase=0; phase<20; ++phase) {
+                Scenario s{"comparison", 60.0, 60, scene == 3 ? 60000.0/1001.0 : 60.0};
+                s.durationS=603;
+                s.vsyncPhase=(phase+0.5)/20.0;
+                if(scene==1) {s.spikeChance=0.01; s.spikeMs=25;}
+                if(scene==2) {s.spikeChance=0.10; s.spikeMs=12;}
+                s.mode=PacingMode::Balanced;
+                s.jitterBuffer=JitterBuffer::Balanced;
+                if(profile==1) {
+#ifdef MIWIRE
+                    s.mode=PacingMode::MiBox60Hz;
+                    s.jitterBuffer=JitterBuffer::MiBox60Hz;
+#else
+                    s.mode=PacingMode::HostTimed;
+#endif
+                }
+                Result r=run(s);
+                shown+=r.shown; skips+=r.skipped; gaps+=r.heldLong;
+                wait+=r.meanLatencyMs*r.shown;
+                maxWait=std::max(maxWait,r.maxLatencyMs);
+            }
+            std::cout << std::fixed << std::setprecision(2) << scene << " " << profile << " "
+                << skips/20 << " " << gaps/20 << " " << wait/shown << " " << maxWait << "\n";
+        }
+    }
+}

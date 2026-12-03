@@ -8,6 +8,8 @@ No Vibepollo, fec_percentage = 1 configura no host uma proporção nominal de pa
 
 ## Origem e escopo
 
+As metas de 60 FPS, os ensaios do sincronizador e os critérios para preservar a imagem estão no [plano de suavidade remota](remote-smoothness.md).
+
 O renderizador, shaders, testes e pacer provêm do [MiWire em 3eab7dc1](https://github.com/Gustavo14832/MiWire/tree/3eab7dc17cd0a221ce49cb3af0b290d377e02298/app/src/main/jni/vulkan). A licença copiada acompanha o código. A ponte JNI, integração Android, estatísticas e retorno à superfície direta foram adaptados para o Momiji. Este recorte usa o driver do sistema e o modo Balanced. Não inclui PyroWave, Turnip ou o perfil MiBox60Hz das revisões posteriores.
 
 Referências: [Configuração do Vibepollo](https://github.com/Nonary/Vibepollo/blob/master/docs/configuration.md), [negociação do Momiji](../lib/src/launchspec.c), [montagem e FEC](../lib/src/frameprocessor.c).

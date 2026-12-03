@@ -33,6 +33,11 @@ namespace {
     constexpr float kOutputPqToSdr = 1.0f;
     constexpr float kSdrWhiteNits = 203.0f;
 
+    bool srgbAttachment(VkFormat format) {
+        return format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB ||
+               format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+    }
+
     // Quarter turns clockwise for a pre-rotation, or -1 for a transform we can't render
     int quarterTurns(VkSurfaceTransformFlagBitsKHR transform) {
         switch (transform) {
@@ -967,11 +972,20 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
 }
 
 std::string VulkanRenderer::cadenceText() {
+    uint64_t pacingSkips, queueDrops;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pacingSkips = pacer_.framesSkipped();
+        queueDrops = queueOverflowDrops_;
+    }
+    char drops[112];
+    snprintf(drops, sizeof(drops), "Vulkan skips: pacing %" PRIu64 ", queue %" PRIu64, pacingSkips, queueDrops);
     std::vector<int64_t> samples;
     {
         std::lock_guard<std::mutex> lock(cadenceMutex_);
+        if (!hasDisplayTimingExt_) return std::string(drops) + "\nDisplay timing unavailable";
         if (presentationIntervals_.size() < 100 || nowNs() - previousPresentation_ > 2000000000LL)
-            return "Vulkan: waiting for display timing samples";
+            return std::string(drops) + "\nWaiting for display timing samples";
         samples.assign(presentationIntervals_.begin(), presentationIntervals_.end());
     }
     std::sort(samples.begin(), samples.end());
@@ -980,10 +994,10 @@ std::string VulkanRenderer::cadenceText() {
     double sum = 0;
     for (size_t i = count - tail; i < count; ++i) sum += samples[i];
     char line[144];
-    snprintf(line, sizeof(line), "Vulkan display: p95 %.1f ms, p99 %.1f ms, 1%% low %.1f fps",
+    snprintf(line, sizeof(line), "Vulkan display: p95 %.1f ms, p99 %.1f ms, max %.1f ms, 1%% low %.1f fps",
         samples[(count * 95 + 99) / 100 - 1] / 1e6, samples[(count * 99 + 99) / 100 - 1] / 1e6,
-        1e9 * tail / sum);
-    return line;
+        samples.back() / 1e6, 1e9 * tail / sum);
+    return std::string(line) + "\n" + drops;
 }
 
 bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_t showVsyncNs, bool ahead,
@@ -1066,6 +1080,7 @@ bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_
     pc.params[3] = contentPeakNits;
     pc.params2[0] = kSdrWhiteNits;
     pc.params2[1] = static_cast<float>(std::max(quarterTurns(preTransform_), 0));
+    pc.params2[2] = srgbAttachment(surfaceFormat_.format) ? 1.0f : 0.0f;
 
     VkCommandBuffer cmd = commandBuffers_[slot];
     vk_.vkResetCommandBuffer(cmd, 0);
@@ -1167,7 +1182,9 @@ bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_
         }
     }
     result = vk_.vkQueuePresentKHR(queue_, &present);
-    if (presentId != 0) {
+    const bool queued = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+    if (!queued) pendingPresents_.erase(presentId);
+    if (queued && presentId != 0) {
         const int64_t queuedNs = nowNs();
         std::lock_guard<std::mutex> lock(mutex_);
         trace_.rendered(presentId, startNs, fencedNs, acquiredNs, queuedNs);
@@ -1201,7 +1218,7 @@ bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_
     }
 
     evictImports();
-    return true;
+    return queued;
 }
 
 void VulkanRenderer::collectPresentTimings() {
@@ -1315,17 +1332,18 @@ bool VulkanRenderer::createSwapchain() {
     extent = preRotatedExtent(extent, transform);
 
     uint32_t formatCount = 0;
-    vk_.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice_, surface_, &formatCount, nullptr);
+    if (vk_.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice_, surface_, &formatCount, nullptr) != VK_SUCCESS ||
+        formatCount == 0) return false;
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
-    vk_.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice_, surface_, &formatCount, formats.data());
-    if (formats.empty()) {
+    if (vk_.vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice_, surface_, &formatCount, formats.data()) != VK_SUCCESS)
         return false;
-    }
+    formats.resize(formatCount);
 
     auto findFormat = [&](VkFormat format, VkColorSpaceKHR colorSpace, VkSurfaceFormatKHR* out) {
         for (const auto& f : formats) {
-            if (f.format == format && f.colorSpace == colorSpace) {
-                *out = f;
+            if ((f.format == format || (formats.size() == 1 && f.format == VK_FORMAT_UNDEFINED)) &&
+                f.colorSpace == colorSpace) {
+                *out = {format, colorSpace};
                 return true;
             }
         }
@@ -1343,13 +1361,22 @@ bool VulkanRenderer::createSwapchain() {
         }
     }
     if (!found && (config_.tenBit || hdrActive_)) {
-        found = findFormat(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &chosen);
+        found = findFormat(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &chosen) ||
+                findFormat(VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &chosen);
     }
     if (!found) {
-        found = findFormat(VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &chosen);
+        for (auto format : {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_A8B8G8R8_UNORM_PACK32,
+                            VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+                            VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_A8B8G8R8_SRGB_PACK32}) {
+            if (findFormat(format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &chosen)) {
+                found = true;
+                break;
+            }
+        }
     }
     if (!found) {
-        chosen = formats[0];
+        ALOGE("No supported surface format for video output");
+        return false;
     }
 
     uint32_t modeCount = 0;
@@ -1409,7 +1436,8 @@ bool VulkanRenderer::createSwapchain() {
     extent_ = extent;
     preTransform_ = transform;
     outputPq_ = pq;
-    outputBits_ = chosen.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? 10 : 8;
+    outputBits_ = (chosen.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                   chosen.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) ? 10 : 8;
     presentOnArrival_ = presentMode == VK_PRESENT_MODE_MAILBOX_KHR;
     presentScheduler_.onSwapchainCreated();
 
