@@ -90,7 +90,7 @@ private class ChiakiNative
 		@JvmStatic external fun quitReasonIsError(value: Int): Boolean
 		@JvmStatic external fun videoProfilePreset(resolutionPreset: Int, fpsPreset: Int, codec: Codec): ConnectVideoProfile
 		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session,
-			holepunch: Long, psnAccountId: ByteArray?)
+			holepunch: Long, psnAccountId: ByteArray?, externalAudioEffects: Boolean)
 		@JvmStatic external fun sessionFree(ptr: Long)
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
@@ -99,6 +99,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetMotion(ptr: Long, gyroX: Float, gyroY: Float, gyroZ: Float, accelX: Float, accelY: Float, accelZ: Float, timestampUs: Int)
 		@JvmStatic external fun sessionSetAudioDevice(ptr: Long, deviceId: Int)
+		@JvmStatic external fun sessionGetAudioEffectSessionId(ptr: Long): Int
 		@JvmStatic external fun sessionSetHapticsDevice(ptr: Long, deviceId: Int)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionGotoBed(ptr: Long): Int
@@ -504,7 +505,8 @@ data class StreamStats(
  * @param psnAccountId the account id of the PSN sign-in, 8 bytes, for a connection through PSN
  */
 class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
-	holepunch: HolepunchConnection? = null, psnAccountId: ByteArray? = null)
+	holepunch: HolepunchConnection? = null, psnAccountId: ByteArray? = null,
+	externalAudioEffects: Boolean = false)
 {
 	interface EventCallback
 	{
@@ -524,7 +526,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 	{
 		val holepunchPtr = holepunch?.let { it.takeOver() ?: throw CreateError(ErrorCode(ErrorCode.CANCELED)) } ?: 0L
 		val result = ChiakiNative.CreateResult(0, 0)
-		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this, holepunchPtr, psnAccountId)
+		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this, holepunchPtr, psnAccountId, externalAudioEffects)
 		val errorCode = ErrorCode(result.errorCode)
 		if(!errorCode.isSuccess)
 			throw CreateError(errorCode)
@@ -603,6 +605,9 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 	{
 		event(TriggerIntensityEvent(DualSenseIntensity.fromValue(value)))
 	}
+
+	/** Positive only after an AAudio effects-compatible output stream starts. */
+	fun audioEffectSessionId(): Int = withNative { ChiakiNative.sessionGetAudioEffectSessionId(it) } ?: 0
 
 	fun setSurface(surface: Surface?)
 	{
