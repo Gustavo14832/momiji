@@ -186,6 +186,7 @@ typedef struct android_chiaki_session_t
 
 	// Packet counts at the last sessionGetStats(), for the loss since then
 	uint64_t stats_received, stats_lost;
+	uint64_t stats_video_bytes, stats_video_us;
 } AndroidChiakiSession;
 
 /**
@@ -768,17 +769,32 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 	uint64_t lost_new = lost - session->stats_lost;
 	session->stats_received = received;
 	session->stats_lost = lost;
-	jfloat stats[8] = {
-		(jfloat)session->session.stream_connection.measured_bitrate,
+	ChiakiStreamConnection *connection = &session->session.stream_connection;
+	uint64_t bytes = __atomic_load_n(&connection->video_bytes_assembled, __ATOMIC_RELAXED);
+	uint64_t now = chiaki_time_now_monotonic_us();
+	// Payload Mbit/s over real elapsed time, not mean frame size times requested FPS.
+	jfloat bitrate = 0.0f;
+	if(session->stats_video_us && now > session->stats_video_us && bytes >= session->stats_video_bytes)
+		bitrate = (jfloat)((double)(bytes - session->stats_video_bytes) * 8.0 / (now - session->stats_video_us));
+	session->stats_video_us = now;
+	session->stats_video_bytes = bytes;
+	jfloat stats[14] = {
+		bitrate,
 		received_new + lost_new > 0 ? (jfloat)lost_new / (jfloat)(received_new + lost_new) : 0.0f,
 		(jfloat)(session->session.rtt_us / 1000.0),
 		(jfloat)__atomic_load_n(&decoder->frames_rendered, __ATOMIC_RELAXED),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_avg_us, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_max_us, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)(__atomic_exchange_n(&decoder->gap_max_stats_us, 0, __ATOMIC_RELAXED) / 1000.0),
-		(jfloat)android_chiaki_audio_output_buffered_ms(session->audio_output)
+		(jfloat)android_chiaki_audio_output_buffered_ms(session->audio_output),
+		(jfloat)__atomic_load_n(&decoder->output_width, __ATOMIC_RELAXED),
+		(jfloat)__atomic_load_n(&decoder->output_height, __ATOMIC_RELAXED),
+		(jfloat)__atomic_load_n(&connection->video_fec_recovered, __ATOMIC_RELAXED),
+		(jfloat)__atomic_load_n(&connection->video_fec_failed, __ATOMIC_RELAXED),
+		(jfloat)__atomic_load_n(&connection->video_ref_substituted, __ATOMIC_RELAXED),
+		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED)
 	};
-	E->SetFloatArrayRegion(env, stats_array, 0, 8, stats);
+	E->SetFloatArrayRegion(env, stats_array, 0, 14, stats);
 }
 
 /** Writes a line from the app into the session's log, e.g. what the phone did during the stream */

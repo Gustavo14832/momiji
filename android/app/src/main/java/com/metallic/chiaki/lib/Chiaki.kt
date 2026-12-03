@@ -490,7 +490,13 @@ data class StreamStats(
 	/** The longest wait between two frames from the network since the last call */
 	val frameGapMsMax: Float,
 	/** The audio buffer's lowest level over the last few seconds */
-	val audioBufferMs: Float
+	val audioBufferMs: Float,
+	val outputWidth: Int,
+	val outputHeight: Int,
+	val fecRecovered: Long,
+	val fecFailed: Long,
+	val referenceSubstituted: Long,
+	val decoderRejected: Long
 )
 
 /**
@@ -624,9 +630,10 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 
 	fun getStats(): StreamStats?
 	{
-		val stats = FloatArray(8)
+		val stats = FloatArray(14)
 		withNative { ChiakiNative.sessionGetStats(it, stats) } ?: return null
-		return StreamStats(stats[0], stats[1], stats[2], stats[3].toLong(), stats[4], stats[5], stats[6], stats[7])
+		return StreamStats(stats[0], stats[1], stats[2], stats[3].toLong(), stats[4], stats[5], stats[6], stats[7],
+			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong())
 	}
 
 	/**

@@ -635,12 +635,18 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		// Technical figures, in the same digits in every language
 		fun format(id: Int, vararg args: Any) = String.format(Locale.ROOT, getString(id), *args)
 		binding.statsTextView.text = listOfNotNull(
-			if(shownFps != null)
-				format(R.string.stream_stats_video_shown, profile.width, profile.height, fps, shownFps)
-			else
-				format(R.string.stream_stats_video, profile.width, profile.height, fps),
+			format(R.string.stream_stats_requested, profile.width, profile.height, profile.maxFPS, profile.bitrate / 1000),
+			if(stats.outputWidth > 0 && stats.outputHeight > 0)
+				format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
+			else format(R.string.stream_stats_actual_unknown, fps),
+			if(shownFps != null) String.format(Locale.ROOT, "Shader draws: %.1f fps", shownFps) else null,
+			@Suppress("DEPRECATION")
+			windowManager.defaultDisplay.mode.let { mode ->
+				format(R.string.stream_stats_display, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
+			},
 			upscalingStats(),
 			format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs),
+			format(R.string.stream_stats_recovery, stats.fecRecovered, stats.fecFailed, stats.referenceSubstituted, stats.decoderRejected),
 			format(R.string.stream_stats_decode, stats.decodeMsAverage, stats.decodeMsMax),
 			format(R.string.stream_stats_timing, stats.frameGapMsMax, stats.audioBufferMs),
 			thermalStatus()?.let { format(R.string.stream_stats_thermal, thermalStatusText(it)) }

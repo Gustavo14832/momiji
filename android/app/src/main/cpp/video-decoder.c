@@ -12,6 +12,8 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <dlfcn.h>
+#include <sys/system_properties.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
 // Decode latency is logged once per this many frames
@@ -39,6 +41,9 @@ android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder,
   decoder->stats_max_us = 0;
   decoder->stats_count = 0;
   decoder->frames_rendered = 0;
+  decoder->output_width = 0;
+  decoder->output_height = 0;
+  decoder->window = NULL;
   decoder->stats_latency_avg_us = 0;
   decoder->stats_latency_max_us = 0;
   decoder->latency_count = 0;
@@ -60,13 +65,15 @@ static void kill_decoder(AndroidChiakiVideoDecoder *decoder) {
                                  AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
     AMediaCodec_stop(decoder->codec);
     chiaki_mutex_unlock(&decoder->codec_mutex);
-    chiaki_thread_join(&decoder->output_thread, NULL);
   } else {
     CHIAKI_LOGE(decoder->log,
                 "Failed to get input buffer for shutting down Video Decoder!");
     AMediaCodec_stop(decoder->codec);
     chiaki_mutex_unlock(&decoder->codec_mutex);
   }
+  // Even when EOS could not be queued, the output thread must stop before
+  // the codec is deleted.
+  chiaki_thread_join(&decoder->output_thread, NULL);
   // Under the lock so video_sample() never sees a deleted codec
   chiaki_mutex_lock(&decoder->codec_mutex);
   AMediaCodec_delete(decoder->codec);
@@ -81,20 +88,44 @@ void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder) {
   chiaki_mutex_fini(&decoder->codec_mutex);
 }
 
+// Resolve API 28 symbols dynamically so minSdk 24 still works.
+static bool is_amlogic_decoder(AndroidChiakiVideoDecoder *decoder) {
+  typedef media_status_t (*get_name_fn)(AMediaCodec *, char **);
+  typedef void (*release_name_fn)(AMediaCodec *, char *);
+  get_name_fn get_name = (get_name_fn)dlsym(RTLD_DEFAULT, "AMediaCodec_getName");
+  release_name_fn release_name = (release_name_fn)dlsym(RTLD_DEFAULT, "AMediaCodec_releaseName");
+  char *name = NULL;
+  bool amlogic = false;
+  if (get_name && release_name && get_name(decoder->codec, &name) == AMEDIA_OK && name) {
+    CHIAKI_LOGI(decoder->log, "MediaCodec component: %s", name);
+    amlogic = strstr(name, "amlogic") != NULL || strstr(name, "Amlogic") != NULL;
+    release_name(decoder->codec, name);
+    return amlogic;
+  }
+  // Fallback for builds where the component name is not exposed.
+  char device[PROP_VALUE_MAX] = {0};
+  char soc[PROP_VALUE_MAX] = {0};
+  __system_property_get("ro.product.device", device);
+  __system_property_get("ro.soc.manufacturer", soc);
+  return strcmp(device, "twilight") == 0 || strstr(soc, "Amlogic") != NULL ||
+         strstr(soc, "amlogic") != NULL;
+}
+
 static AMediaFormat *create_format(AndroidChiakiVideoDecoder *decoder,
-                                   const char *mime, bool low_latency) {
+                                   const char *mime, bool low_latency,
+                                   bool size_hint) {
   AMediaFormat *format = AMediaFormat_new();
   AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
   AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT,
                         decoder->target_height);
+  // Keep the keyframe-size hint even in the compatible HEVC mode.
+  // Some codecs reject this optional hint, so retain a bare-format fallback.
+  if (size_hint)
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE,
+                          decoder->target_width * decoder->target_height);
   if (!low_latency)
     return format;
-
-  // Big enough for a whole keyframe, so a frame is never split across
-  // input buffers, which some decoders can't handle
-  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE,
-                        decoder->target_width * decoder->target_height);
   // Output each frame as soon as it is decoded instead of holding it until
   // the next one arrives (Android 11+, KEY_LOW_LATENCY). On Rockchip this
   // saves a whole frame, 19 -> 5 ms at 1080p60.
@@ -150,10 +181,11 @@ void android_chiaki_video_decoder_set_surface(
       chiaki_codec_is_h265(decoder->target_codec) ? "video/hevc" : "video/avc";
   CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s", mime);
 
-  // Try the low latency configuration first and fall back to the plain one
-  // for decoders that reject any of its keys.
+  // Amlogic HEVC can accept the low-latency keys yet only display ~1 FPS.
+  // Never use them by default on that component. AVC is unchanged.
+  // Other components try full options, then size hint only, then bare format.
   media_status_t r = AMEDIA_ERROR_UNKNOWN;
-  for (int low_latency = 1; low_latency >= 0; low_latency--) {
+  for (int attempt = 0; attempt < 3; attempt++) {
     decoder->codec = AMediaCodec_createDecoderByType(mime);
     if (!decoder->codec) {
       CHIAKI_LOGE(decoder->log, "Failed to create AMediaCodec for mime type %s",
@@ -161,7 +193,14 @@ void android_chiaki_video_decoder_set_surface(
       goto error_surface;
     }
 
-    AMediaFormat *format = create_format(decoder, mime, low_latency);
+    bool amlogic_hevc = chiaki_codec_is_h265(decoder->target_codec) &&
+                        is_amlogic_decoder(decoder);
+    if (amlogic_hevc && attempt == 0) {
+      CHIAKI_LOGI(decoder->log, "Amlogic HEVC: skipping low-latency vendor options");
+      attempt = 1;
+    }
+    bool low_latency = attempt == 0;
+    AMediaFormat *format = create_format(decoder, mime, low_latency, attempt < 2);
     r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
     if (r == AMEDIA_OK)
       r = AMediaCodec_start(decoder->codec);
@@ -255,9 +294,9 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size,
   decoder->last_sample_us = now;
   chiaki_mutex_lock(&decoder->codec_mutex);
 
-  if (!decoder->codec) {
+  if (!decoder->codec || decoder->shutdown_output) {
     CHIAKI_LOGE(decoder->log,
-                "Received video data, but decoder is not initialized!");
+                "Received video data, but decoder is not initialized or is stopping!");
     goto beach;
   }
 
@@ -280,22 +319,37 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size,
     size_t codec_buf_size;
     uint8_t *codec_buf = AMediaCodec_getInputBuffer(
         decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
+    if (!codec_buf || codec_buf_size == 0) {
+      CHIAKI_LOGE(decoder->log, "Decoder returned an invalid input buffer");
+      AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, 0,
+                                   decoder->timestamp_cur++, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+      r = false;
+      goto beach;
+    }
     size_t codec_sample_size = buf_size;
     if (codec_sample_size > codec_buf_size) {
-      // CHIAKI_LOGD(decoder->log, "Sample is bigger than buffer, splitting");
-      codec_sample_size = codec_buf_size;
+      // Do not submit fragments as complete pictures. That corrupts reference
+      // frames on some hardware decoders. Report rejection to the receiver.
+      CHIAKI_LOGE(decoder->log, "Access unit too large for decoder input (%zu > %zu)",
+                  codec_sample_size, codec_buf_size);
+      AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, 0,
+                                   decoder->timestamp_cur++, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+      r = false;
+      goto beach;
     }
     memcpy(codec_buf, buf, codec_sample_size);
     decoder->queued_us[decoder->timestamp_cur %
                        ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS] =
         chiaki_time_now_monotonic_us();
-    media_status_t r = AMediaCodec_queueInputBuffer(
+    media_status_t status = AMediaCodec_queueInputBuffer(
         decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size,
         decoder->timestamp_cur++,
         flags); // timestamp just raised by 1 for maximum realtime
-    if (r != AMEDIA_OK) {
+    if (status != AMEDIA_OK) {
       CHIAKI_LOGE(decoder->log, "AMediaCodec_queueInputBuffer() failed: %d",
-                  (int)r);
+                  (int)status);
+      r = false;
+      goto beach;
     }
     buf += codec_sample_size;
     buf_size -= codec_sample_size;
@@ -365,6 +419,30 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user) {
       if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
         CHIAKI_LOGI(decoder->log, "AMediaCodec reported EOS");
         break;
+      }
+    } else if (status == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+      AMediaFormat *format = AMediaCodec_getOutputFormat(decoder->codec);
+      if (format) {
+        int32_t width = 0, height = 0;
+        int32_t left, right, top, bottom;
+        if (AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width) &&
+            AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height)) {
+          if (AMediaFormat_getInt32(format, "crop-left", &left) &&
+              AMediaFormat_getInt32(format, "crop-right", &right) &&
+              AMediaFormat_getInt32(format, "crop-top", &top) &&
+              AMediaFormat_getInt32(format, "crop-bottom", &bottom) &&
+              left >= 0 && top >= 0 && right >= left && bottom >= top &&
+              right < width && bottom < height) {
+            width = right - left + 1;
+            height = bottom - top + 1;
+          }
+          if (width > 0 && height > 0) {
+            __atomic_store_n(&decoder->output_width, (uint32_t)width, __ATOMIC_RELAXED);
+            __atomic_store_n(&decoder->output_height, (uint32_t)height, __ATOMIC_RELAXED);
+          }
+        }
+        CHIAKI_LOGI(decoder->log, "Decoder output format: %s", AMediaFormat_toString(format));
+        AMediaFormat_delete(format);
       }
     } else {
       chiaki_mutex_lock(&decoder->codec_mutex);

@@ -31,7 +31,7 @@
     <string name="stream_stats_upscaled">Upscaled to %1$d×%2$d with super resolution</string>
     <string name="stream_stats_upscaling_not_needed">Super resolution not needed: the screen isn\'t bigger than the stream</string>
     <string name="stream_stats_upscaling_unsupported">Super resolution doesn\'t work on this device</string>
-    <string name="stream_stats_network">%1$.1f Mbit/s · %2$.1f%% lost · ping %3$.0f ms when connecting</string>
+    <string name="stream_stats_network">%1$.1f Mbps assembled video · %2$.2f%% packet loss · initial ping %3$.0f ms</string>
     <string name="stream_stats_decode">Decoding %1$.1f ms, at most %2$.1f ms</string>
     <string name="stream_stats_timing">Frames up to %1$.0f ms apart · audio buffer %2$.0f ms</string>
     <string name="stream_stats_thermal">Phone temperature: %1$s</string>
@@ -231,6 +231,14 @@
     <string name="quality_sharp_summary">1080p with more data, for a strong network</string>
     <string name="quality_custom">Custom</string>
     <string name="quality_custom_summary">your own resolution, frame rate and bitrate</string>
+    <string name="away_sharp_bitrate_title">Remote PS5 quality (1080p60)</string>
+    <string name="away_sharp_bitrate_summary">%1$d Mbps requested. Higher values are experimental; lower if loss or stutter increases. The PS5 may send less.</string>
+    <string name="away_sharp_bitrate_option">%1$d Mbps</string>
+    <string name="stream_stats_requested">Requested: %1$d×%2$d at %3$d fps · %4$d Mbps</string>
+    <string name="stream_stats_actual">Decoder: %1$d×%2$d · %3$.1f fps output</string>
+    <string name="stream_stats_actual_unknown">Decoder: waiting for output format · %1$.1f fps output</string>
+    <string name="stream_stats_recovery">FEC repaired %1$d / failed %2$d · reference substitutions %3$d · decoder rejected %4$d (session)</string>
+    <string name="stream_stats_display">HDMI/display mode: %1$d×%2$d · %3$.2f Hz</string>
     <string name="quality_away_custom_summary">the resolution, frame rate and bitrate set under Quality in Settings</string>
     <string name="quality_console_menu">Stream quality</string>
     <string name="quality_console_title">Stream quality of %s</string>

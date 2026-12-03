@@ -39,6 +39,7 @@ CHIAKI_EXPORT uint64_t chiaki_stream_stats_bitrate(ChiakiStreamStats *stats, uin
 struct chiaki_frame_unit_t
 {
 	size_t data_size;
+	bool received; // separate actual network arrival from data recovered by FEC
 };
 
 CHIAKI_EXPORT void chiaki_frame_processor_init(ChiakiFrameProcessor *frame_processor, ChiakiLog *log)
@@ -149,7 +150,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_frame_processor_alloc_frame(ChiakiFrameProc
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_frame_processor_put_unit(ChiakiFrameProcessor *frame_processor, ChiakiTakionAVPacket *packet)
 {
-	if(packet->unit_index > frame_processor->unit_slots_size)
+	if(packet->unit_index >= frame_processor->unit_slots_size ||
+		packet->unit_index >= packet->units_in_frame_total)
 	{
 		CHIAKI_LOGE(frame_processor->log, "Packet's unit index is too high");
 		return CHIAKI_ERR_INVALID_DATA;
@@ -168,15 +170,16 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_frame_processor_put_unit(ChiakiFrameProcess
 	}
 
 	ChiakiFrameUnit *unit = frame_processor->unit_slots + packet->unit_index;
-	if(unit->data_size)
+	if(unit->received)
 	{
 		CHIAKI_LOGW(frame_processor->log, "Received duplicate unit");
 		return CHIAKI_ERR_INVALID_DATA;
 	}
 
-	unit->data_size = packet->data_size;
+	unit->received = true;
 	if(!frame_processor->flushed)
 	{
+		unit->data_size = packet->data_size;
 		memcpy(frame_processor->frame_buf + packet->unit_index * frame_processor->buf_stride_per_unit,
 				packet->data,
 				packet->data_size);
@@ -273,10 +276,14 @@ CHIAKI_EXPORT ChiakiFrameProcessorFlushResult chiaki_frame_processor_flush(Chiak
 	//		frame_processor->units_source_expected,
 	//		frame_processor->units_fec_expected);
 
+	// The buffer is compacted below. Late packets may update network counts,
+	// but must never overwrite the already assembled access unit.
+	frame_processor->flushed = true;
 	ChiakiFrameProcessorFlushResult result = CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_SUCCESS;
 	if(frame_processor->units_source_received < frame_processor->units_source_expected)
 	{
-		ChiakiErrorCode err = chiaki_frame_processor_fec(frame_processor);
+		ChiakiErrorCode err = chiaki_frame_processor_flush_possible(frame_processor)
+			? chiaki_frame_processor_fec(frame_processor) : CHIAKI_ERR_FEC_FAILED;
 		if(err == CHIAKI_ERR_SUCCESS)
 			result = CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS;
 		else
@@ -290,12 +297,13 @@ CHIAKI_EXPORT ChiakiFrameProcessorFlushResult chiaki_frame_processor_flush(Chiak
 		if(!unit->data_size)
 		{
 			CHIAKI_LOGW(frame_processor->log, "Missing unit %#llx", (unsigned long long)i);
+			result = CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 			continue;
 		}
 		if(unit->data_size < 2)
 		{
 			CHIAKI_LOGE(frame_processor->log, "Saved unit has size < 2");
-			chiaki_log_hexdump(frame_processor->log, CHIAKI_LOG_VERBOSE, frame_processor->frame_buf + i*frame_processor->buf_size_per_unit, 0x50);
+			result = CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 			continue;
 		}
 		size_t part_size = unit->data_size - 2;

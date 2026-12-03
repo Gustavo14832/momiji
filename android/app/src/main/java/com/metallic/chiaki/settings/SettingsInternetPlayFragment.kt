@@ -73,6 +73,13 @@ class SettingsInternetPlayFragment: PreferenceFragmentCompat(), TitleFragment
 				setIcon(R.drawable.ic_resolution)
 				setOnPreferenceClickListener { chooseQualityAway(); true }
 			})
+			if(preferences.qualityAway == Preferences.Quality.SHARP)
+				accountCategory.addPreference(Preference(context).apply {
+					title = getString(R.string.away_sharp_bitrate_title)
+					summary = getString(R.string.away_sharp_bitrate_summary, preferences.awaySharpBitrate / 1000)
+					setIcon(R.drawable.ic_bitrate)
+					setOnPreferenceClickListener { chooseAwaySharpBitrate(); true }
+				})
 		}
 		else
 		{
@@ -134,6 +141,23 @@ class SettingsInternetPlayFragment: PreferenceFragmentCompat(), TitleFragment
 			.setTitle(R.string.quality_away_title)
 			.setSingleChoiceItems(choices.map { getString(it.title) }.toTypedArray(), choices.indexOf(preferences.qualityAway)) { dialog, which ->
 				preferences.qualityAway = choices[which]
+				dialog.dismiss()
+				update()
+			}
+			.setNegativeButton(android.R.string.cancel, null)
+			.show()
+	}
+
+	private fun chooseAwaySharpBitrate()
+	{
+		val context = context ?: return
+		val preferences = Preferences(context)
+		val choices = Preferences.awaySharpBitrates
+		val labels = choices.map { getString(R.string.away_sharp_bitrate_option, it / 1000) }.toTypedArray()
+		MaterialAlertDialogBuilder(context)
+			.setTitle(R.string.away_sharp_bitrate_title)
+			.setSingleChoiceItems(labels, choices.indexOf(preferences.awaySharpBitrate)) { dialog, which ->
+				preferences.awaySharpBitrate = choices[which]
 				dialog.dismiss()
 				update()
 			}

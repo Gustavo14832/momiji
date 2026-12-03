@@ -10,6 +10,7 @@ extern MunitTest tests_rpcrypt[];
 extern MunitTest tests_gkcrypt[];
 extern MunitTest tests_takion[];
 extern MunitTest tests_fec[];
+extern MunitTest tests_frameprocessor[];
 extern MunitTest tests_regist[];
 extern MunitTest tests_bitstream[];
 
@@ -66,6 +67,13 @@ static MunitSuite suites[] = {
 	{
 		"/fec",
 		tests_fec,
+		NULL,
+		1,
+		MUNIT_SUITE_OPTION_NONE
+	},
+	{
+		"/frameprocessor",
+		tests_frameprocessor,
 		NULL,
 		1,
 		MUNIT_SUITE_OPTION_NONE

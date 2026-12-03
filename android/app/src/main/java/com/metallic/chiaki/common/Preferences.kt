@@ -64,7 +64,9 @@ class Preferences(context: Context)
 		/** A PS4 Pro can't stream much more */
 		private const val SHARP_BITRATE_PS4 = 15000
 		private const val SHARP_BITRATE_PS5 = 25000
-		val qualityAwayDefault = Quality.SMOOTH
+		// Fidelity first on this TV-box fork; existing explicit choices are preserved.
+		val qualityAwayDefault = Quality.SHARP
+		val awaySharpBitrates = listOf(15000, 25000, 40000, 50000, 60000, 80000, 100000)
 		val fpsDefault = FPS.FPS_60
 		val fpsAll = FPS.values()
 		val codecDefault = Codec.CODEC_H265
@@ -246,6 +248,15 @@ class Preferences(context: Context)
 		get() = Quality.fromValue(sharedPreferences.getString(qualityAwayKey, null)) ?: qualityAwayDefault
 		set(value) { sharedPreferences.edit().putString(qualityAwayKey, value.value).apply() }
 
+	/** Requested PS5 bitrate for the 1080p60 remote Sharp preset, independent of LAN. */
+	var awaySharpBitrate: Int
+		get() = sharedPreferences.getInt("stream_away_sharp_bitrate", SHARP_BITRATE_PS5)
+			.let { if(it in awaySharpBitrates) it else SHARP_BITRATE_PS5 }
+		set(value) {
+			if(value in awaySharpBitrates)
+				sharedPreferences.edit().putInt("stream_away_sharp_bitrate", value).apply()
+		}
+
 	private fun consoleNameKey(mac: MacAddress) = "console/${mac.value}/name"
 
 	/** A name given to the console here, for example to tell two of them apart, instead of its own */
@@ -271,8 +282,14 @@ class Preferences(context: Context)
 	}.apply()
 
 	/** @param away whether connecting from away from home, through PSN */
-	fun videoProfile(mac: MacAddress?, ps5: Boolean, away: Boolean) =
-		videoProfile(if(away) qualityAway else mac?.let { consoleQuality(it) } ?: quality, ps5)
+	fun videoProfile(mac: MacAddress?, ps5: Boolean, away: Boolean): ConnectVideoProfile
+	{
+		val selected = if(away) qualityAway else mac?.let { consoleQuality(it) } ?: quality
+		val profile = videoProfile(selected, ps5)
+		return if(away && ps5 && selected == Quality.SHARP)
+			profile.copy(bitrate = awaySharpBitrate)
+		else profile
+	}
 
 	fun videoProfile(quality: Quality, ps5: Boolean): ConnectVideoProfile = when(quality)
 	{

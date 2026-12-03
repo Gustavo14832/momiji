@@ -21,7 +21,8 @@ target_link_libraries(chiaki-jni chiaki-lib)
 find_library(ANDROID_LIB_LOG log)
 find_library(ANDROID_LIB_MEDIANDK mediandk)
 find_library(ANDROID_LIB_ANDROID android)
-target_link_libraries(chiaki-jni "${ANDROID_LIB_LOG}" "${ANDROID_LIB_MEDIANDK}" "${ANDROID_LIB_ANDROID}")
+find_library(ANDROID_LIB_DL dl)
+target_link_libraries(chiaki-jni "${ANDROID_LIB_LOG}" "${ANDROID_LIB_MEDIANDK}" "${ANDROID_LIB_ANDROID}" "${ANDROID_LIB_DL}")
 
 add_subdirectory(src/main/cpp/oboe)
 # The pinned oboe version uses assert() in its resampler without including <cassert>, which newer NDKs reject

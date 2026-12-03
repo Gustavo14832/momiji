@@ -39,6 +39,7 @@ typedef struct android_chiaki_video_decoder_t {
   uint32_t stats_count;
   // Read from other threads with __atomic_load_n
   uint32_t frames_rendered;
+  uint32_t output_width, output_height;
   uint32_t stats_latency_avg_us;
   uint32_t stats_latency_max_us;
 

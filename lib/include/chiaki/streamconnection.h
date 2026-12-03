@@ -78,6 +78,9 @@ typedef struct chiaki_stream_connection_t
 	char *remote_disconnect_reason;
 
 	double measured_bitrate;
+	// Monotonic counters written by the video receiver, read atomically by Android.
+	uint64_t video_bytes_assembled;
+	uint32_t video_fec_recovered, video_fec_failed, video_ref_substituted, video_decoder_rejected;
 } ChiakiStreamConnection;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnection *stream_connection, ChiakiSession *session, double packet_loss_max);

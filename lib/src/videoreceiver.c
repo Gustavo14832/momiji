@@ -149,8 +149,10 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 	// if we are currently building up a frame
 	if(video_receiver->frame_index_cur != video_receiver->frame_index_prev)
 	{
-		// if we already have enough for the whole frame, flush it already
-		if(chiaki_frame_processor_flush_possible(&video_receiver->frame_processor) || packet->unit_index == packet->units_in_frame_total - 1)
+		// UDP packets may arrive out of order. A packet with the highest index
+		// is not proof that earlier units are lost. Wait until enough units
+		// arrive, or until the following frame bounds the wait.
+		if(chiaki_frame_processor_flush_possible(&video_receiver->frame_processor))
 			err = chiaki_video_receiver_flush_frame(video_receiver);
 		if(err != CHIAKI_ERR_SUCCESS)
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not flush frame.");
@@ -168,6 +170,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	{
 		if (flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED)
 		{
+			__atomic_add_fetch(&video_receiver->session->stream_connection.video_fec_failed, 1, __ATOMIC_RELAXED);
 			ChiakiSeqNum16 next_frame_expected = (ChiakiSeqNum16)(video_receiver->frame_index_prev_complete + 1);
 			stream_connection_send_corrupt_frame(&video_receiver->session->stream_connection, next_frame_expected, video_receiver->frame_index_cur);
 			video_receiver->frames_lost += video_receiver->frame_index_cur - next_frame_expected + 1;
@@ -177,10 +180,13 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		return CHIAKI_ERR_UNKNOWN;
 	}
 
-	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
+	__atomic_add_fetch(&video_receiver->session->stream_connection.video_bytes_assembled, (uint64_t)frame_size, __ATOMIC_RELAXED);
+	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS)
+		__atomic_add_fetch(&video_receiver->session->stream_connection.video_fec_recovered, 1, __ATOMIC_RELAXED);
+	bool succ = true;
 	bool recovered = false;
 
-	ChiakiBitstreamSlice slice;
+	ChiakiBitstreamSlice slice = {0};
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
 	{
 		if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_P)
@@ -196,6 +202,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 						if(chiaki_bitstream_slice_set_reference_frame(&video_receiver->bitstream, frame, frame_size, i))
 						{
 							recovered = true;
+							__atomic_add_fetch(&video_receiver->session->stream_connection.video_ref_substituted, 1, __ATOMIC_RELAXED);
 							CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d -> changed to %d", (int)ref_frame_index, (int)video_receiver->frame_index_cur, (int)ref_frame_index_new);
 						}
 						break;
@@ -218,6 +225,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 		if(!cb_succ)
 		{
 			succ = false;
+			__atomic_add_fetch(&video_receiver->session->stream_connection.video_decoder_rejected, 1, __ATOMIC_RELAXED);
 			CHIAKI_LOGW(video_receiver->log, "Video callback did not process frame successfully.");
 		}
 		else

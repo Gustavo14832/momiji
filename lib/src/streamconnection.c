@@ -66,6 +66,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->session = session;
 	stream_connection->log = session->log;
 	stream_connection->packet_loss_max = packet_loss_max;
+	stream_connection->video_bytes_assembled = 0;
+	stream_connection->video_fec_recovered = 0;
+	stream_connection->video_fec_failed = 0;
+	stream_connection->video_ref_substituted = 0;
+	stream_connection->video_decoder_rejected = 0;
 
 	stream_connection->ecdh_secret = NULL;
 	stream_connection->gkcrypt_remote = NULL;
