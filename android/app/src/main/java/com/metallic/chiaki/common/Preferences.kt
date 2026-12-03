@@ -125,6 +125,12 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean(dualSenseEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(dualSenseEnabledKey, value).apply() }
 
+	/** External platform effects for the shared output; default on TV, off on phones. */
+	val externalAudioEffectsKey get() = "audio_external_effects_xeq"
+	var externalAudioEffects
+		get() = sharedPreferences.getBoolean(externalAudioEffectsKey, isTv)
+		set(value) { sharedPreferences.edit().putBoolean(externalAudioEffectsKey, value).apply() }
+
 	val controllerHeadphonesKey get() = resources.getString(R.string.preferences_controller_headphones_key)
 	var controllerHeadphones
 		get() = sharedPreferences.getBoolean(controllerHeadphonesKey, false)
