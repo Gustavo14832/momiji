@@ -399,7 +399,7 @@ static ChiakiLog *log_create(JNIEnv *env, jstring log_file_str, jboolean log_ver
  * @param psn_account_id_array the account id of the PSN sign-in, for a connection through PSN
  */
 JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject result, jobject connect_info_obj, jstring log_file_str, jboolean log_verbose, jobject java_session,
-		jlong holepunch_ptr, jbyteArray psn_account_id_array)
+		jlong holepunch_ptr, jbyteArray psn_account_id_array, jboolean external_audio_effects)
 {
 	AndroidChiakiSession *session = NULL;
 	AndroidChiakiHolepunch *holepunch = (AndroidChiakiHolepunch *)holepunch_ptr;
@@ -520,7 +520,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 
-	session->audio_output = android_chiaki_audio_output_new(log);
+	session->audio_output = android_chiaki_audio_output_new(log, external_audio_effects == JNI_TRUE);
 	session->haptics_output = android_chiaki_haptics_output_new(log);
 
 	android_chiaki_audio_decoder_set_cb(&session->audio_decoder, android_chiaki_audio_output_settings, android_chiaki_audio_output_frame, session->audio_output);
@@ -725,6 +725,14 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetAudioDevice)(JNIEnv *env, jobject obj, 
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	android_chiaki_audio_output_set_device((int32_t)device_id, session->audio_output);
+}
+
+JNIEXPORT jint JNICALL JNI_FCN(sessionGetAudioEffectSessionId)(JNIEnv *env, jobject obj, jlong ptr)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(!session)
+		return 0;
+	return (jint)android_chiaki_audio_output_effect_session_id(session->audio_output);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionSetHapticsDevice)(JNIEnv *env, jobject obj, jlong ptr, jint device_id)
