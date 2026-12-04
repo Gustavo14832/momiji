@@ -1,0 +1,3 @@
+<resources>
+    <string name="psn_sign_in_cleanup_failed">Could not clear the previous browser session. Try signing in again.</string>
+</resources>

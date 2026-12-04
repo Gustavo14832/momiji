@@ -4,6 +4,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/card"
+    tools:viewBindingType="android.view.ViewGroup"
     style="@style/ConsoleCard"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -27,6 +28,7 @@
 
             <ImageView
                 android:id="@+id/stateIndicatorImageView"
+                tools:viewBindingType="android.widget.ImageView"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/console_image_height"
                 android:layout_gravity="center"
@@ -101,6 +103,7 @@
         <!-- Shows what selecting the card does; the card itself handles the click -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/primaryActionButton"
+            tools:viewBindingType="android.widget.TextView"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
@@ -118,6 +121,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/menuButton"
+            tools:viewBindingType="android.view.View"
             style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

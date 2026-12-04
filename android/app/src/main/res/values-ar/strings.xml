@@ -180,7 +180,7 @@
     <string name="action_import_import">استيراد</string>
     <string name="action_import_cancel">إلغاء</string>
     <string name="alert_title_import">استيراد</string>
-    <string name="alert_message_import">أجهزة الألعاب المسجّلة: %s\n\nالأجهزة المضافة يدويًا: %s</string>
+    <string name="alert_message_import">أجهزة الألعاب المسجّلة: %1$s\n\nالأجهزة المضافة يدويًا: %2$s</string>
     <string name="alert_message_import_failed">تعذّر استيراد الإعدادات من الملف:\n%s</string>
     <string name="action_import_failed_ack">إغلاق</string>
     <string name="title_edit_manual">إضافة جهاز ألعاب يدويًا</string>

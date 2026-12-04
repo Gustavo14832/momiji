@@ -68,8 +68,11 @@ error_packets:
 
 CHIAKI_EXPORT void chiaki_takion_send_buffer_fini(ChiakiTakionSendBuffer *send_buffer)
 {
+	// The predicate and its wakeup must use the same mutex as the waiter.
+	chiaki_mutex_lock(&send_buffer->mutex);
 	send_buffer->should_stop = true;
 	ChiakiErrorCode err = chiaki_cond_signal(&send_buffer->cond);
+	chiaki_mutex_unlock(&send_buffer->mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
 	err = chiaki_thread_join(&send_buffer->thread, NULL);
 	assert(err == CHIAKI_ERR_SUCCESS);
@@ -248,8 +251,10 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries... giving up on packet with seqnum %#llx", TAKION_DATA_RESEND_TRIES_MAX, (unsigned long long)packet->seq_num);
 				ChiakiSeqNum32 ack_seq_nums[TAKION_SEND_BUFFER_SIZE];
 				size_t ack_seq_nums_count;
+				// ACK processing can move the array while unlocked: save the sequence first.
+				const ChiakiSeqNum32 expired_seq = packet->seq_num;
 				chiaki_mutex_unlock(&send_buffer->mutex);
-				chiaki_takion_send_buffer_ack(send_buffer, packet->seq_num, ack_seq_nums, &ack_seq_nums_count);
+				chiaki_takion_send_buffer_ack(send_buffer, expired_seq, ack_seq_nums, &ack_seq_nums_count);
 				chiaki_mutex_lock(&send_buffer->mutex);
 				if(i > 0)
 					i-= 1;

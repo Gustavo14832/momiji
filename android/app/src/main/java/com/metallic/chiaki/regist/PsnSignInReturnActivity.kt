@@ -25,6 +25,13 @@ class PsnSignInReturnActivity: AppCompatActivity()
 	}
 
 	private val purpose get() = PsnSignIn.purposeOf(intent)
+	private var signInAttempt: PsnSignInAttempt? = null
+
+	override fun onDestroy() {
+		signInAttempt?.close()
+		signInAttempt = null
+		super.onDestroy()
+	}
 
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
@@ -40,12 +47,14 @@ class PsnSignInReturnActivity: AppCompatActivity()
 		setContentView(binding.root)
 		binding.root.fitSystemBars()
 		binding.statusTextView.setText(PsnSignIn.fetchingText(purpose))
-		val purpose = purpose
+		val attempt = PsnSignInAttempt(applicationContext, purpose)
+		signInAttempt = attempt
 		thread {
-			val result = runCatching { PsnSignIn.finish(applicationContext, code, purpose) }
+			val prepared = runCatching { attempt.prepare(code) }
 			runOnUiThread {
-				if(isDestroyed)
+				if(isDestroyed || isFinishing || signInAttempt !== attempt)
 					return@runOnUiThread
+				val result = prepared.mapCatching { attempt.complete(it) }
 				result.fold(
 					onSuccess = { returnToApp(it, true) },
 					onFailure = { showError(it.message ?: it.toString()) })

@@ -1,32 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:orientation="vertical"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
-
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        app:layout_constraintTop_toTopOf="parent"
-        app:navigationIcon="@drawable/ic_arrow_back"
-        app:navigationIconTint="?attr/colorOnSurface"
-        app:navigationContentDescription="@string/action_back">
-        <TextView
-            android:id="@+id/titleTextView"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/title_settings"
-            android:textAppearance="?attr/textAppearanceTitleLarge"
-            android:textColor="?attr/colorOnSurface" />
-    </com.google.android.material.appbar.MaterialToolbar>
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:id="@+id/settingsFragment"
-        app:layout_constraintTop_toBottomOf="@id/toolbar"
-        app:layout_constraintBottom_toBottomOf="parent" />
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:orientation="horizontal" android:background="@color/tv_background" android:padding="28dp" android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:orientation="vertical" android:layout_width="220dp" android:layout_height="match_parent" android:paddingEnd="24dp">
+        <com.google.android.material.appbar.MaterialToolbar android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="56dp" app:navigationContentDescription="@string/action_back" app:navigationIcon="@drawable/ic_arrow_back" app:navigationIconTint="@color/tv_text_primary"/>
+        <ImageView android:layout_width="48dp" android:layout_height="48dp" android:layout_marginTop="12dp" android:src="@drawable/ic_momiji_tv" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:text="@string/tv_settings_kicker" android:textSize="11sp" android:letterSpacing="0.14" android:textColor="@color/tv_accent"/>
+        <TextView android:id="@+id/titleTextView" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="@string/title_settings" android:textSize="28sp" android:textColor="@color/tv_text_primary" android:fontFamily="sans-serif-medium"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="@string/tv_settings_caption" android:textSize="15sp" android:lineSpacingExtra="3dp" android:textColor="@color/tv_text_secondary"/>
+        <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/tv_settings_navigation" android:textSize="12sp" android:lineSpacingExtra="4dp" android:textColor="@color/tv_text_muted"/>
+    </LinearLayout>
+    <FrameLayout android:id="@+id/settingsFragment" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:background="@drawable/tv_settings_panel" android:padding="8dp"/>
+</LinearLayout>

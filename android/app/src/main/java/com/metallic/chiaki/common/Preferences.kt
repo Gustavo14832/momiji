@@ -75,12 +75,6 @@ class Preferences(context: Context)
 	}
 
 	internal val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-	private val sharedPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-		when(key)
-		{
-			resolutionKey -> bitrateAutoSubject.onNext(bitrateAuto)
-		}
-	}.also { sharedPreferences.registerOnSharedPreferenceChangeListener(it) }
 
 	private val resources = context.resources
 	private val packageManager = context.packageManager
@@ -96,7 +90,7 @@ class Preferences(context: Context)
 
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)
 	var discoveryEnabled
-		get() = sharedPreferences.getBoolean(discoveryEnabledKey, true)
+		get() = sharedPreferences.getBoolean(discoveryEnabledKey, !isTv)
 		set(value) { sharedPreferences.edit().putBoolean(discoveryEnabledKey, value).apply() }
 
 	val onScreenControlsEnabledKey get() = resources.getString(R.string.preferences_on_screen_controls_enabled_key)
@@ -124,6 +118,12 @@ class Preferences(context: Context)
 	var dualSenseEnabled
 		get() = sharedPreferences.getBoolean(dualSenseEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(dualSenseEnabledKey, value).apply() }
+
+	/** External platform effects for the shared output; default on TV, off on phones. */
+	val externalAudioEffectsKey get() = "audio_external_effects_xeq"
+	var externalAudioEffects
+		get() = sharedPreferences.getBoolean(externalAudioEffectsKey, isTv)
+		set(value) { sharedPreferences.edit().putBoolean(externalAudioEffectsKey, value).apply() }
 
 	val controllerHeadphonesKey get() = resources.getString(R.string.preferences_controller_headphones_key)
 	var controllerHeadphones
@@ -222,9 +222,24 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
-	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
-	private val bitrateAutoSubject by lazy { BehaviorSubject.createDefault(bitrateAuto) }
-	val bitrateAutoObservable: Observable<Int> get() = bitrateAutoSubject
+	// Exact values in chiaki_connect_video_profile_preset (independent of FPS/codec).
+	// Settings must not initialize JNI just to show an automatic bitrate.
+	val bitrateAuto get() = when(resolution) {
+		Resolution.RES_360P -> 2000
+		Resolution.RES_540P -> 6000
+		Resolution.RES_720P -> 10000
+		Resolution.RES_1080P -> 15000
+	}
+	val bitrateAutoObservable: Observable<Int> get() = Observable.create<Int> { emitter ->
+		val serial = emitter.serialize()
+		val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+			if(key == null || key == resolutionKey || key == fpsKey || key == codecKey)
+				serial.onNext(bitrateAuto)
+		}
+		sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+		emitter.setCancellable { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+		serial.onNext(bitrateAuto)
+	}.distinctUntilChanged()
 
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec
@@ -244,7 +259,7 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putString(qualityKey, value.value).apply() }
 
 	/** For playing away from home, where the network is usually slower. Custom has the same values as at home. */
-	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, false)
+	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, isTv)
 
 	val qualityAwayKey get() = "stream_quality_away"
 	var qualityAway: Quality

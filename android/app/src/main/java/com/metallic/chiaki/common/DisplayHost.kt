@@ -13,6 +13,13 @@ sealed class DisplayHost
 	abstract val isPS5: Boolean
 
 	val isRegistered get() = registeredHost != null
+
+	/** The same physical console can appear separately through PSN, discovery and a manual address. */
+	val rowKey: String get() = when(this) {
+		is ManualDisplayHost -> "manual:${manualHost.id}"
+		is PsnDisplayHost -> id
+		is DiscoveredDisplayHost -> "discovery:${id ?: host}"
+	}
 }
 
 class DiscoveredDisplayHost(

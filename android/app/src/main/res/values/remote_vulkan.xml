@@ -1,5 +1,14 @@
 <resources>
-    <string name="away_vulkan_title">HEVC with Vulkan (PS5)</string>
-    <string name="away_vulkan_summary">Use HEVC SDR with the Vulkan renderer for remote sessions. Falls back to the direct surface if unavailable.</string>
-    <string name="away_vulkan_fallback">Vulkan unavailable · direct surface</string>
+    <string name="away_vulkan_title">HEVC com Vulkan (PS5)</string>
+    <string name="away_vulkan_summary">HEVC SDR com apresentação Vulkan no PS5 longe de casa. Em falha, tenta a saída direta; pode ser necessário reconectar.</string>
+    <string name="away_vulkan_fallback">Vulkan indisponível · superfície direta</string>
+    <string name="vulkan_queue">Vulkan queue %1$d · skipped %2$d · overflow %3$d</string>
+    <string name="vulkan_timing_unavailable">Driver presentation timing unavailable</string>
+    <string name="vulkan_timing_stale">Last presentation report %.1f s ago</string>
+    <string name="vulkan_timing_waiting">Presentation intervals %d/100</string>
+    <string name="vulkan_cadence">Presentation %1$.2f FPS · mean %2$.2f ms · jitter %3$.2f ms · n=%4$d</string>
+    <string name="vulkan_percentiles">P50 %1$.2f · P95 %2$.2f · P99 %3$.2f · max %4$.2f ms</string>
+    <string name="vulkan_low">1%% low %.1f FPS</string>
+    <string name="vulkan_tail">P99.9 %1$.2f ms · 0.1%% low %2$.1f FPS</string>
+    <string name="vulkan_tail_waiting" formatted="false">P99.9 and 0.1% low need 1000 intervals</string>
 </resources>

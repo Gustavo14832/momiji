@@ -22,7 +22,7 @@ typedef struct android_chiaki_audio_decoder_t
 	uint64_t timestamp_cur;
 	ChiakiThread output_thread;
 	// Set while the codec shuts down: the output thread stops even if the end-of-stream buffer can't be sent
-	volatile bool shutting_down;
+	bool shutting_down; // accessed through atomic builtins
 
 	AndroidChiakiAudioDecoderSettingsCallback settings_cb;
 	AndroidChiakiAudioDecoderFrameCallback frame_cb;

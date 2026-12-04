@@ -187,6 +187,7 @@ typedef struct android_chiaki_session_t
 	// Packet counts at the last sessionGetStats(), for the loss since then
 	uint64_t stats_received, stats_lost;
 	uint64_t stats_video_bytes, stats_video_us;
+	uint64_t stats_audio_received, stats_audio_delivered;
 } AndroidChiakiSession;
 
 /**
@@ -399,7 +400,7 @@ static ChiakiLog *log_create(JNIEnv *env, jstring log_file_str, jboolean log_ver
  * @param psn_account_id_array the account id of the PSN sign-in, for a connection through PSN
  */
 JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject result, jobject connect_info_obj, jstring log_file_str, jboolean log_verbose, jobject java_session,
-		jlong holepunch_ptr, jbyteArray psn_account_id_array)
+		jlong holepunch_ptr, jbyteArray psn_account_id_array, jboolean external_audio_effects)
 {
 	AndroidChiakiSession *session = NULL;
 	AndroidChiakiHolepunch *holepunch = (AndroidChiakiHolepunch *)holepunch_ptr;
@@ -520,7 +521,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 
-	session->audio_output = android_chiaki_audio_output_new(log);
+	session->audio_output = android_chiaki_audio_output_new(log, external_audio_effects == JNI_TRUE);
 	session->haptics_output = android_chiaki_haptics_output_new(log);
 
 	android_chiaki_audio_decoder_set_cb(&session->audio_decoder, android_chiaki_audio_output_settings, android_chiaki_audio_output_frame, session->audio_output);
@@ -658,10 +659,10 @@ JNIEXPORT jint JNICALL JNI_FCN(sessionJoin)(JNIEnv *env, jobject obj, jlong ptr)
 	return chiaki_session_join(&session->session);
 }
 
-JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlong ptr, jobject surface)
+JNIEXPORT jint JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlong ptr, jobject surface)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
-	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+	return android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java)
@@ -727,6 +728,21 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetAudioDevice)(JNIEnv *env, jobject obj, 
 	android_chiaki_audio_output_set_device((int32_t)device_id, session->audio_output);
 }
 
+JNIEXPORT void JNICALL JNI_FCN(sessionSetAudioMuted)(JNIEnv *env, jobject obj, jlong ptr, jboolean muted)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(session)
+		android_chiaki_audio_output_set_muted(muted == JNI_TRUE, session->audio_output);
+}
+
+JNIEXPORT jint JNICALL JNI_FCN(sessionGetAudioEffectSessionId)(JNIEnv *env, jobject obj, jlong ptr)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(!session)
+		return 0;
+	return (jint)android_chiaki_audio_output_effect_session_id(session->audio_output);
+}
+
 JNIEXPORT void JNICALL JNI_FCN(sessionSetHapticsDevice)(JNIEnv *env, jobject obj, jlong ptr, jint device_id)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
@@ -776,12 +792,25 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 	jfloat bitrate = 0.0f;
 	if(session->stats_video_us && now > session->stats_video_us && bytes >= session->stats_video_bytes)
 		bitrate = (jfloat)((double)(bytes - session->stats_video_bytes) * 8.0 / (now - session->stats_video_us));
+	uint64_t audio_received = __atomic_load_n(&connection->audio_bytes_received, __ATOMIC_RELAXED);
+	uint64_t audio_delivered = __atomic_load_n(&connection->audio_bytes_delivered, __ATOMIC_RELAXED);
+	jfloat audio_rx_kbps = -1, audio_delivered_kbps = -1;
+	if(session->stats_video_us && now > session->stats_video_us &&
+			audio_received >= session->stats_audio_received && audio_delivered >= session->stats_audio_delivered)
+	{
+		double scale = 8000.0 / (now - session->stats_video_us);
+		audio_rx_kbps = (jfloat)((audio_received - session->stats_audio_received) * scale);
+		audio_delivered_kbps = (jfloat)((audio_delivered - session->stats_audio_delivered) * scale);
+	}
+	session->stats_audio_received = audio_received;
+	session->stats_audio_delivered = audio_delivered;
 	session->stats_video_us = now;
 	session->stats_video_bytes = bytes;
-	jfloat stats[14] = {
+	uint64_t measured_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
+	jfloat stats[] = {
 		bitrate,
 		received_new + lost_new > 0 ? (jfloat)lost_new / (jfloat)(received_new + lost_new) : 0.0f,
-		(jfloat)(session->session.rtt_us / 1000.0),
+		measured_at ? (jfloat)(session->session.rtt_us / 1000.0) : -1.0f,
 		(jfloat)__atomic_load_n(&decoder->frames_rendered, __ATOMIC_RELAXED),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_avg_us, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_max_us, __ATOMIC_RELAXED) / 1000.0),
@@ -792,9 +821,28 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 		(jfloat)__atomic_load_n(&connection->video_fec_recovered, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_fec_failed, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_ref_substituted, __ATOMIC_RELAXED),
-		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED)
+		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED),
+		audio_rx_kbps, audio_delivered_kbps
 	};
-	E->SetFloatArrayRegion(env, stats_array, 0, 14, stats);
+	E->SetFloatArrayRegion(env, stats_array, 0, sizeof(stats)/sizeof(stats[0]), stats);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(sessionGetDecoderTiming)(JNIEnv *env, jobject obj, jlong ptr, jlongArray values)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	AndroidChiakiVideoDecoder *decoder = &session->video_decoder;
+	MomijiTimingWindow snapshot;
+	chiaki_mutex_lock(&decoder->codec_mutex);
+	snapshot = decoder->output_timing;
+	chiaki_mutex_unlock(&decoder->codec_mutex);
+	// Sort only on diagnostic reads, not on the decoder's output thread.
+	MomijiTimingSummary t = momiji_timing_summary(&snapshot);
+	uint64_t now = chiaki_time_now_monotonic_us();
+	uint64_t rtt_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
+	jlong data[7] = { (jlong)t.average, (jlong)t.p95, (jlong)t.p99, (jlong)t.maximum,
+		(jlong)t.count, t.last_us && now >= t.last_us ? (jlong)(now - t.last_us) : -1,
+		rtt_at && now >= rtt_at ? (jlong)(now - rtt_at) : -1 };
+	if(E->GetArrayLength(env, values) >= 7) E->SetLongArrayRegion(env, values, 0, 7, data);
 }
 
 /** Writes a line from the app into the session's log, e.g. what the phone did during the stream */

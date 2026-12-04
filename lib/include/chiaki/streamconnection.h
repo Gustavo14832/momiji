@@ -80,6 +80,8 @@ typedef struct chiaki_stream_connection_t
 	double measured_bitrate;
 	// Monotonic counters written by the video receiver, read atomically by Android.
 	uint64_t video_bytes_assembled;
+	// Valid audio payload includes redundant units. Delivered bytes exclude haptics and duplicates.
+	uint64_t audio_bytes_received, audio_bytes_delivered;
 	uint32_t video_fec_recovered, video_fec_failed, video_ref_substituted, video_decoder_rejected;
 } ChiakiStreamConnection;
 

@@ -3,6 +3,7 @@
 #include <chiaki/audioreceiver.h>
 #include <chiaki/senkusha.h>
 #include <chiaki/session.h>
+#include <chiaki/time.h>
 #include <chiaki/http.h>
 #include <chiaki/base64.h>
 #include <chiaki/random.h>
@@ -312,6 +313,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_start(ChiakiSession *session)
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_stop(ChiakiSession *session)
 {
+	// Data negotiation may be waiting while holding state_mutex. Cancel that
+	// wait before acquiring the mutex; do not rely on the UI being responsive.
+	if(session->holepunch_session)
+		chiaki_holepunch_main_thread_cancel(session->holepunch_session, false);
 	ChiakiErrorCode err = chiaki_mutex_lock(&session->state_mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
 
@@ -448,6 +453,7 @@ static void *session_thread_func(void *arg)
 		{
 			CHIAKI_LOGE(session->log, "Initializing rudp failed");
 			CHECK_STOP(quit);
+			QUIT(quit);
 		}
 	}
 	// PSN Connection
@@ -566,6 +572,7 @@ static void *session_thread_func(void *arg)
 		{
 			CHIAKI_LOGE(session->log, "!! Failed to create offer msg for data connection");
 			CHECK_STOP(quit_ctrl);
+			QUIT(quit_ctrl);
 		}
 		CHIAKI_LOGI(session->log, "Punching hole for data connection");
 		ChiakiEvent event_start = { 0 };
@@ -625,8 +632,10 @@ ctrl_failed:
 		QUIT(quit_ctrl);
 	}
 
-	if(err == CHIAKI_ERR_SUCCESS)
+	if(err == CHIAKI_ERR_SUCCESS) {
+		__atomic_store_n(&session->rtt_measured_at_us, chiaki_time_now_monotonic_us(), __ATOMIC_RELEASE);
 		CHIAKI_LOGI(session->log, "Senkusha completed successfully");
+	}
 	else if(err == CHIAKI_ERR_CANCELED)
 		QUIT(quit_ctrl);
 	else
@@ -944,7 +953,6 @@ static ChiakiErrorCode session_thread_request_session(ChiakiSession *session, Ch
 	}
 
 	CHIAKI_LOGI(session->log, "Sending session request");
-	chiaki_log_hexdump(session->log, CHIAKI_LOG_VERBOSE, (uint8_t *)send_buf, request_len);
 	if(!session->rudp)
 	{
 		int sent = send(session_sock, send_buf, (size_t)request_len, 0);
@@ -999,8 +1007,6 @@ static ChiakiErrorCode session_thread_request_session(ChiakiSession *session, Ch
 	}
 
 	ChiakiHttpResponse http_response;
-	CHIAKI_LOGV(session->log, "Session Response Header:");
-	chiaki_log_hexdump(session->log, CHIAKI_LOG_VERBOSE, (const uint8_t *)buf, header_size);
 	err = chiaki_http_response_parse(&http_response, buf, header_size);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{

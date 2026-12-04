@@ -435,7 +435,12 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 	{
 		if(wifiLock != null)
 			return
-		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+		// Only request a Wi-Fi lock on a Wi-Fi route, never on Ethernet.
+		val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+		val capabilities = cm.getNetworkCapabilities(cm.activeNetwork ?: return) ?: return
+		if(!capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))
+			return
+		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager ?: return
 		@Suppress("DEPRECATION")
 		val mode = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
 		wifiLock = wifiManager.createWifiLock(mode, "Chiaki:stream").also {
@@ -629,7 +634,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		val stats = viewModel.session.stats() ?: return
 		val now = SystemClock.elapsedRealtime()
 		// Frames per second from the frames rendered since the last update
-		val fps = if(statsLastFrames >= 0 && now > statsLastTimeMs)
+		val fps = if(statsLastFrames >= 0 && stats.framesRendered >= statsLastFrames && now > statsLastTimeMs)
 			(stats.framesRendered - statsLastFrames) * 1000f / (now - statsLastTimeMs)
 		else
 			0f
@@ -650,16 +655,24 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			if(stats.outputWidth > 0 && stats.outputHeight > 0)
 				format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
 			else format(R.string.stream_stats_actual_unknown, fps),
-			if(shownFps != null) String.format(Locale.ROOT, "Shader draws: %.1f fps", shownFps) else null,
+			if(shownFps != null) format(R.string.stream_stats_shader_draws, shownFps) else null,
 			@Suppress("DEPRECATION")
 			windowManager.defaultDisplay.mode.let { mode ->
 				format(R.string.stream_stats_display, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
 			},
 			vulkanOutput?.timing(),
 			upscalingStats(),
-			format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs),
+			if(stats.pingMs >= 0) format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs) +
+				format(R.string.stream_stats_network_age, stats.decoderTiming.rttAgeUs / 1_000_000.0)
+			else format(R.string.stream_stats_network_unmeasured, stats.bitrateMbps, stats.packetLoss * 100f),
 			format(R.string.stream_stats_recovery, stats.fecRecovered, stats.fecFailed, stats.referenceSubstituted, stats.decoderRejected),
 			format(R.string.stream_stats_decode, stats.decodeMsAverage, stats.decodeMsMax),
+			stats.decoderTiming.let { timing -> if(timing.count > 0)
+				format(R.string.stream_stats_decoder_output, timing.averageUs / 1000.0, timing.p95Us / 1000.0,
+					timing.p99Us / 1000.0, timing.count, timing.sampleAgeUs / 1_000_000.0)
+			else getString(R.string.stream_stats_decoder_no_samples) },
+			if(stats.audioReceivedKbps >= 0) format(R.string.stream_stats_opus_payload,
+				stats.audioReceivedKbps, stats.audioDeliveredKbps) else null,
 			format(R.string.stream_stats_timing, stats.frameGapMsMax, stats.audioBufferMs),
 			thermalStatus()?.let { format(R.string.stream_stats_thermal, thermalStatusText(it)) }
 		).joinToString("\n")
@@ -1117,6 +1130,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 							.create()
 						dialogContents = StreamQuitDialog
 						dialog.show()
+						this.dialog = dialog
 					}
 					else
 						finish()
@@ -1138,6 +1152,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = CreateErrorDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 
@@ -1172,6 +1187,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = PinRequestDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 			is StreamStatePsnError ->

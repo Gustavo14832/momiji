@@ -1,0 +1,9 @@
+<resources>
+    <string name="settings_export_error">Não foi possível criar o arquivo de configurações. Verifique o espaço disponível e tente novamente.</string>
+    <string name="settings_import_error_format">O arquivo não contém configurações válidas do Momiji.</string>
+    <string name="settings_import_error_read">Não foi possível ler o arquivo. Verifique se ele está disponível e se o Momiji tem permissão para acessá-lo.</string>
+    <string name="settings_import_error_save">Não foi possível salvar os consoles importados. Verifique o espaço disponível e tente novamente.</string>
+    <string name="settings_import_error_version">A versão das configurações deste arquivo não é compatível com o Momiji TV.</string>
+    <string name="settings_import_picker_unavailable">Este dispositivo não oferece um seletor de arquivos compatível para abrir as configurações.</string>
+    <string name="settings_share_unavailable">Não há um aplicativo disponível para compartilhar este arquivo.</string>
+</resources>
