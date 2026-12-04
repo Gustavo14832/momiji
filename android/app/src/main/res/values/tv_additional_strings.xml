@@ -1,0 +1,3 @@
+<resources>
+    <string name="stream_stats_shader_draws">Shader draws: %.1f fps</string>
+</resources>

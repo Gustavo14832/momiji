@@ -655,7 +655,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			if(stats.outputWidth > 0 && stats.outputHeight > 0)
 				format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
 			else format(R.string.stream_stats_actual_unknown, fps),
-			if(shownFps != null) String.format(Locale.ROOT, "Shader draws: %.1f fps", shownFps) else null,
+			if(shownFps != null) format(R.string.stream_stats_shader_draws, shownFps) else null,
 			@Suppress("DEPRECATION")
 			windowManager.defaultDisplay.mode.let { mode ->
 				format(R.string.stream_stats_display, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
