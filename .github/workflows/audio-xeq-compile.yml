@@ -31,7 +31,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # The Ubuntu runner already has Android cmdline tools. Avoid the
+      # deprecated setup-android action, which requests removed SDK 'tools'.
       - name: Install pinned SDK/NDK/CMake toolchain
         run: |
           yes | sdkmanager --licenses >/dev/null || true
