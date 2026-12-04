@@ -3,6 +3,7 @@
 #include <chiaki/audioreceiver.h>
 #include <chiaki/senkusha.h>
 #include <chiaki/session.h>
+#include <chiaki/time.h>
 #include <chiaki/http.h>
 #include <chiaki/base64.h>
 #include <chiaki/random.h>
