@@ -73,6 +73,10 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	/** The connection through PSN until a session takes it over. Guarded by psnLock. */
 	private var psnConnection: HolepunchConnection? = null
 	private var psnConnecting = false
+	// Serializes remote handshake and teardown across Activity recreation.
+	private var pendingSession: Session? = null
+	private var wantsStream = false
+	private var released = false
 	private val dualSenseFeedback = if(connectInfo.enableDualSense) DualSenseFeedback() else null
 	private val controllerLights = if(connectInfo.enableDualSense && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ControllerLights() else null
 	private var consoleRumble = RumbleEvent(0U, 0U)
@@ -114,21 +118,23 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		mainHandler.removeCallbacks(effectsPoll)
 		externalAudioEffects.close()
 		audioFocus.stop()
-		synchronized(psnLock) {
+		val pending = synchronized(psnLock) {
 			psnAttempt++
 			psnConnection?.cancel()
 			psnConnection = null
+			pendingSession.also { pendingSession = null }
 		}
 		psnConnecting = false
-		session?.let {
-			it.stop()
-			// Ending the session on PSN takes a few seconds
-			if(connectInfo.psnConsoleUid != null)
-				thread(name = "StreamSession dispose") { it.dispose() }
-			else
-				it.dispose()
-		}
+		val old = session
 		session = null
+		old?.eventCallback = null
+		// Detach video synchronously before the Vulkan input surface is destroyed.
+		old?.setSurface(null)
+		if(pending != null) remoteExecutor.execute { pending.dispose() }
+		if(old != null) {
+			if(connectInfo.psnConsoleUid != null) remoteExecutor.execute { old.stop(); old.dispose() }
+			else { old.stop(); old.dispose() }
+		}
 		_state.value = StreamStateIdle
 		dualSenseFeedback?.reset()
 		controllerLights?.close()
@@ -144,6 +150,8 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	 */
 	fun release()
 	{
+		wantsStream = false
+		released = true
 		shutdown()
 		dualSenseFeedback?.close()
 		audioRouting.close()
@@ -178,15 +186,16 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	fun pause()
 	{
+		wantsStream = false
 		shutdown()
-		// The views hand over a new surface when they come back.
-		// A reconnect keeps the current one, as nothing would hand it over again.
-		surface = null
+		// Retain a still-valid output; a destroyed Surface is cleared by its callback.
 	}
 
 	fun resume()
 	{
-		if(session != null || psnConnecting)
+		if(released) return
+		wantsStream = true
+		if(session != null || psnConnecting || surface?.isValid != true)
 			return
 		val psnConsoleUid = connectInfo.psnConsoleUid
 		if(psnConsoleUid != null)
@@ -207,33 +216,35 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	private fun startSession(session: Session)
 	{
+		val target = surface
+		if(released || !wantsStream || target?.isValid != true) {
+			if(connectInfo.psnConsoleUid != null) remoteExecutor.execute { session.dispose() }
+			else session.dispose()
+			return
+		}
 		_state.value = StreamStateConnecting
 		this.session = session
 		session.eventCallback = { event ->
-			if(this.session === session)
-			{
-				if(event is QuitEvent) mainHandler.post {
-					if(this.session === session) {
+			mainHandler.post {
+				if(this.session === session) {
+					if(event is QuitEvent) {
 						mainHandler.removeCallbacks(effectsPoll)
 						externalAudioEffects.close()
 						audioFocus.stop()
 					}
+					eventCallback(event)
 				}
-				eventCallback(event)
 			}
 		}
 		session.setAudioMuted(true)
 		applyAudioRouting(session)
-		val startResult = session.start()
-		if(!startResult.isSuccess)
-		{
+		val surfaceResult = session.setSurface(target)
+		val startResult = if(surfaceResult.isSuccess) session.start() else surfaceResult
+		if(!startResult.isSuccess) {
 			shutdown()
 			_state.value = StreamStateCreateError(CreateError(startResult))
 			return
 		}
-		val surface = surface
-		if(surface != null)
-			session.setSurface(surface)
 		audioFocus.request()
 		mainHandler.removeCallbacks(effectsPoll)
 		if(input.preferences.externalAudioEffects) mainHandler.post(effectsPoll)
@@ -249,8 +260,9 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		_state.value = StreamStatePsnConnecting(PsnConnectStep.SIGNING_IN)
 		val logFile = logManager.createNewFile().file.absolutePath
 		val context = input.context.applicationContext
-		thread(name = "StreamSession PSN") {
-			val error = connectPsnSteps(attempt, consoleUid, PsnAccount(context), logFile) ?: return@thread
+		remoteExecutor.execute {
+			if(!isCurrentPsnAttempt(attempt)) return@execute
+			val error = connectPsnSteps(attempt, consoleUid, PsnAccount(context), logFile) ?: return@execute
 			mainHandler.post {
 				if(!isCurrentPsnAttempt(attempt))
 					return@post
@@ -322,6 +334,7 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 		if(failedStep == null)
 		{
+			if(!isCurrentPsnAttempt(attempt)) { connection.free(); return null }
 			val session = try
 			{
 				Session(connectInfo, null, logVerbose, connection, accountId,
@@ -330,16 +343,24 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 			catch(e: CreateError)
 			{
 				// Also when it was canceled meanwhile
+				connection.free()
 				return if(isCurrentPsnAttempt(attempt)) PsnConnectError.FAILED to e.errorCode else null
 			}
+			val accepted = synchronized(psnLock) {
+				if(attempt == psnAttempt) { pendingSession = session; true } else false
+			}
+			if(!accepted) { session.dispose(); return null }
 			mainHandler.post {
-				if(isCurrentPsnAttempt(attempt) && this.session == null)
-				{
+				val claim = synchronized(psnLock) {
+					if(attempt == psnAttempt && pendingSession === session) {
+						pendingSession = null
+						true
+					} else false
+				}
+				if(claim) {
 					psnConnecting = false
 					startSession(session)
 				}
-				else
-					thread(name = "StreamSession dispose") { session.dispose() }
 			}
 			return null
 		}
@@ -364,17 +385,15 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	 */
 	private fun postWhileRunning(action: () -> Unit)
 	{
-		mainHandler.post {
-			if(session != null)
-				action()
-		}
+		val owner = session ?: return
+		mainHandler.post { if(session === owner) action() }
 	}
 
 	private fun eventCallback(event: Event)
 	{
 		when(event)
 		{
-			is ConnectedEvent -> mainHandler.post {
+			is ConnectedEvent -> {
 				inUseRetries = 0
 				_state.value = StreamStateConnected
 			}
@@ -383,21 +402,22 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 				postWhileRunning {
 					inUseRetries++
 					Log.i("StreamSession", "Console still in use, retry $inUseRetries in ${IN_USE_RETRY_DELAY_MS}ms")
+					val owner = session
 					mainHandler.postDelayed({
-						if(session != null)
+						if(session === owner && owner != null && wantsStream)
 						{
 							shutdown()
 							resume()
 						}
 					}, IN_USE_RETRY_DELAY_MS)
 				}
-			else _state.postValue(
+			else _state.setValue(
 				StreamStateQuit(
 					event.reason,
 					event.reasonString
 				)
 			)
-			is LoginPinRequestEvent -> _state.postValue(
+			is LoginPinRequestEvent -> _state.setValue(
 				StreamStateLoginPinRequest(
 					event.pinIncorrect
 				)
@@ -418,7 +438,7 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 			}
 			is TriggerEffectsEvent -> dualSenseFeedback?.setTriggerEffects(event.typeLeft, event.typeRight, event.left, event.right)
 			is TriggerIntensityEvent -> dualSenseFeedback?.setTriggerIntensity(event.intensity)
-			is CantDisplayEvent -> _cantDisplay.postValue(event.cantDisplay)
+			is CantDisplayEvent -> _cantDisplay.value = event.cantDisplay
 			is LedColorEvent ->
 			{
 				dualSenseFeedback?.setLightbar(event.red, event.green, event.blue)
@@ -433,23 +453,20 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 			override fun surfaceCreated(holder: SurfaceHolder)
 			{
 				val surface = holder.surface
-				this@StreamSession.surface = surface
-				session?.setSurface(surface)
+				attachToSurface(surface)
 			}
 
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { }
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)
 			{
-				this@StreamSession.surface = null
-				session?.setSurface(null)
+				detachSurface(holder.surface)
 			}
 		})
 		
 		val surface = surfaceView.holder.surface
 		if (surface?.isValid == true) {
-			this.surface = surface
-			session?.setSurface(surface)
+			attachToSurface(surface)
 		}
 	}
 
@@ -458,14 +475,29 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	 */
 	fun attachToSurface(surface: Surface)
 	{
+		if(Looper.myLooper() != Looper.getMainLooper()) {
+			mainHandler.post { attachToSurface(surface) }
+			return
+		}
+		if(released || !surface.isValid) return
 		this.surface = surface
-		session?.setSurface(surface)
+		val owner = session
+		if(owner != null && !owner.setSurface(surface).isSuccess) {
+			// A decoder refusing a surface swap requires a fresh stream header.
+			shutdown()
+		}
+		if(wantsStream && session == null) resume()
 	}
 
-	fun detachSurface()
+	fun detachSurface(expected: Surface? = null)
 	{
+		if(Looper.myLooper() != Looper.getMainLooper()) {
+			mainHandler.post { detachSurface(expected) }
+			return
+		}
+		if(expected != null && surface !== expected) return
 		this.surface = null
-		session?.setSurface(null)
+		if(session != null || psnConnecting) shutdown()
 	}
 
 	fun attachToTextureView(textureView: TextureView)
@@ -476,8 +508,7 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 				if(surfaceTexture != null)
 					return
 				surfaceTexture = surface
-				this@StreamSession.surface = Surface(surfaceTexture)
-				session?.setSurface(Surface(surface))
+				attachToSurface(Surface(surface))
 			}
 
 			override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean
@@ -504,6 +535,9 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	companion object
 	{
+		private val remoteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+			Thread(runnable, "Momiji PSN lifecycle").apply { isDaemon = true }
+		}
 		private const val TAG = "StreamSession"
 		private const val HAPTICS_TIMEOUT_MS = 100L
 		private const val IN_USE_RETRIES_MAX = 5

@@ -25,8 +25,12 @@ internal class VulkanOutput(private val view: SurfaceView, private val session: 
         override fun run() {
             if (handle == 0L) return
             if (failed(handle)) {
-                closeRenderer()
-                if (view.holder.surface.isValid) session.attachToSurface(view.holder.surface)
+                // First try an in-place surface swap; if refused StreamSession restarts.
+                val direct = view.holder.surface
+                if (direct.isValid) {
+                    session.attachToSurface(direct)
+                    closeRenderer(detach = false)
+                } else closeRenderer()
             } else view.postDelayed(this, 500)
         }
     }
@@ -68,9 +72,9 @@ internal class VulkanOutput(private val view: SurfaceView, private val session: 
         if (bound) closeRenderer()
         bound = false
     }
-    private fun closeRenderer() {
+    private fun closeRenderer(detach: Boolean = true) {
         view.removeCallbacks(checkRenderer)
-        session.detachSurface()
+        if (detach) session.detachSurface(decoderSurface ?: view.holder.surface)
         decoderSurface?.release()
         decoderSurface = null
         if (handle != 0L) destroy(handle)

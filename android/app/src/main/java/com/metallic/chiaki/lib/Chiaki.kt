@@ -95,7 +95,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
-		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?): Int
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetMotion(ptr: Long, gyroX: Float, gyroY: Float, gyroZ: Float, accelX: Float, accelY: Float, accelZ: Float, timestampUs: Int)
 		@JvmStatic external fun sessionSetAudioDevice(ptr: Long, deviceId: Int)
@@ -539,16 +539,24 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 		nativePtr.takeIf { it != 0L }?.let(block)
 	}
 
-	fun start() = ErrorCode(withNative { ChiakiNative.sessionStart(it) } ?: ErrorCode.CANCELED)
+	private var started = false
+	fun start() = ErrorCode(withNative {
+		if(started) return@withNative 0
+		ChiakiNative.sessionStart(it).also { result -> if(result == 0) started = true }
+	} ?: ErrorCode.CANCELED)
 	fun stop() = ErrorCode(withNative { ChiakiNative.sessionStop(it) } ?: ErrorCode.CANCELED)
 
 	fun dispose()
 	{
 		// Calls that already started finish first, later ones do nothing
-		val ptr = synchronized(lock) { nativePtr.also { nativePtr = 0L } }
-		if(ptr == 0L)
-			return
-		ChiakiNative.sessionJoin(ptr)
+		val (ptr, join) = synchronized(lock) {
+			val result = nativePtr to started
+			nativePtr = 0L
+			started = false
+			result
+		}
+		if(ptr == 0L) return
+		if(join) ChiakiNative.sessionJoin(ptr)
 		ChiakiNative.sessionFree(ptr)
 	}
 
@@ -612,10 +620,9 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 
 	fun setAudioMuted(muted: Boolean) { withNative { ChiakiNative.sessionSetAudioMuted(it, muted) } }
 
-	fun setSurface(surface: Surface?)
-	{
-		withNative { ChiakiNative.sessionSetSurface(it, surface) }
-	}
+	fun setSurface(surface: Surface?): ErrorCode = ErrorCode(withNative {
+		ChiakiNative.sessionSetSurface(it, surface)
+	} ?: ErrorCode.CANCELED)
 
 	fun setControllerState(controllerState: ControllerState)
 	{

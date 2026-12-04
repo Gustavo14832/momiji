@@ -29,6 +29,7 @@ typedef struct android_chiaki_video_decoder_t {
   // When each input was queued, by timestamp, for measuring how long the
   // decoder takes
   uint64_t queued_us[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
+  uint64_t queued_pts[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
   uint64_t latency_sum_us;
   uint64_t latency_max_us;
   uint32_t latency_count;
@@ -56,7 +57,7 @@ android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder,
                                   ChiakiLog *log, int32_t target_width,
                                   int32_t target_height, ChiakiCodec codec);
 void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder);
-void android_chiaki_video_decoder_set_surface(
+ChiakiErrorCode android_chiaki_video_decoder_set_surface(
     AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface);
 bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size,
                                                int32_t frames_lost,
