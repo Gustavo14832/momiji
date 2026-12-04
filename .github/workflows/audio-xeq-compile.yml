@@ -43,8 +43,10 @@ jobs:
             -DPYTHON_EXECUTABLE="$RUNNER_TEMP/proto-venv/bin/python"
           cmake --build "$RUNNER_TEMP/chiaki" --target chiaki-unit psn-notifications --parallel 4
           ctest --test-dir "$RUNNER_TEMP/chiaki" --output-on-failure -V -R '^(unit|psn-notifications)$'
-      - name: Exercise JVM account and cookie lifecycle contracts
-        run: test/psn-host/run.sh
+      - name: Exercise JVM account, cookie lifecycle and console identity contracts
+        run: |
+          test/psn-host/run.sh
+          test/console-host/run.sh
 
   android-native-and-kotlin:
     runs-on: ubuntu-24.04

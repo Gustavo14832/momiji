@@ -23,9 +23,12 @@ import com.metallic.chiaki.common.ext.inflate
 import com.metallic.chiaki.databinding.ItemDisplayHostBinding
 import com.metallic.chiaki.lib.DiscoveryHost
 
-class DisplayHostDiffCallback(val old: List<DisplayHost>, val new: List<DisplayHost>): DiffUtil.Callback()
+private class DisplayHostDiffCallback(
+	val old: List<DisplayHost>, val new: List<DisplayHost>,
+	val oldIds: List<Long>, val newIds: List<Long>
+): DiffUtil.Callback()
 {
-	override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) = (old[oldItemPosition] == new[newItemPosition])
+	override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) = oldIds[oldItemPosition] == newIds[newItemPosition]
 	override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) = (old[oldItemPosition] == new[newItemPosition])
 	override fun getOldListSize() = old.size
 	override fun getNewListSize() = new.size
@@ -45,10 +48,18 @@ class DisplayHostRecyclerViewAdapter(
 	val renameCallback: (DisplayHost) -> Unit
 ): RecyclerView.Adapter<DisplayHostRecyclerViewAdapter.ViewHolder>()
 {
+	private val rowIds = ConsoleRowIds()
+	private var ids: List<Long> = emptyList()
+
+	init { setHasStableIds(true) }
+	override fun getItemId(position: Int): Long = ids[position]
+
 	var hosts: List<DisplayHost> = listOf()
 		set(value)
 		{
-			val diff = DiffUtil.calculateDiff(DisplayHostDiffCallback(field, value))
+			val newIds = rowIds.assign(value.map { it.rowKey })
+			val diff = DiffUtil.calculateDiff(DisplayHostDiffCallback(field, value, ids, newIds))
+			ids = newIds
 			field = value
 			diff.dispatchUpdatesTo(this)
 		}
@@ -170,6 +181,7 @@ class DisplayHostRecyclerViewAdapter(
 			{
 				val showMenu = { anchor: View ->
 					val origin = it.root.findFocus() ?: anchor
+					val openedForId = holder.itemId
 					val menu = PopupMenu(context, it.menuButton)
 					menu.menuInflater.inflate(R.menu.display_host, menu.menu)
 					// Consoles added by IP address have no known state, so they get both
@@ -201,7 +213,7 @@ class DisplayHostRecyclerViewAdapter(
 					if(holder.tvCard) menu.setOnDismissListener {
 						origin.post {
 							if(origin.isAttachedToWindow && origin.hasWindowFocus() &&
-								hosts.getOrNull(holder.bindingAdapterPosition) == host &&
+								holder.itemId == openedForId && holder.bindingAdapterPosition != RecyclerView.NO_POSITION &&
 								(origin.rootView.findFocus() == null || holder.itemView.hasFocus()))
 								origin.requestFocus()
 						}

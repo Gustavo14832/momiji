@@ -55,3 +55,14 @@ python3 scripts/verify-tv-resource-parity.py Momiji-TV-1.2.1-mibox.apk recovery.
 ```
 
 Na validação com APK de ensaio, os arquivos arrays.xml, strings.xml, remote_vulkan.xml e tv_recovered_strings.xml foram compilados com `aapt2 compile --dir res -o resources.zip` e linkados com `aapt2 link -I android.jar --manifest AndroidManifest.xml -o fixture.apk resources.zip`. O projeto completo e a medição na TV têm validações independentes.
+
+### Cartões de console e foco
+
+Na recuperação posterior ao levantamento inicial, o layout específico de televisão voltou a ter os 11 nós do cartão de referência. O botão de opções e o título da ação usam os mesmos componentes do APK original. A variante de telefone conserva os componentes Material. O botão Menu, Y ou Start abre as opções existentes, e direita/esquerda deslocam o foco entre o cartão e seu próprio botão. A borda permanece ativa quando o botão recebe foco. Os PNGs de console já coincidiam com os da referência. No ensaio AAPT2, as sete árvores compiladas do layout, ícones e seletores coincidiram com a referência, comparando os atributos e as referências por nome. Uma alteração de 288 para 287 dp fez o teste falhar apenas no layout alterado.
+
+A inspeção do DEX confirmou que a 1.2.1 diferenciava identidade da linha de alterações no conteúdo. A restauração usa UID PSN, ID persistido do endereço manual e ID de descoberta, com endereço como alternativa. O teste JVM cobre renomeação, edição de endereço, mudança de ordem, atualização de descoberta, duplicatas e remoção. A Mi Box ainda precisa de ensaio com múltiplos consoles, mudança de estado com o foco no cartão e fechamento das opções pelo controle.
+
+```sh
+test/console-host/run.sh
+python3 scripts/verify-tv-card.py Momiji-TV-1.2.1-mibox.apk recovery.apk --aapt2 /caminho/para/aapt2
+```
