@@ -411,12 +411,12 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 						}
 					}, IN_USE_RETRY_DELAY_MS)
 				}
-			else _state.setValue(
-				StreamStateQuit(
-					event.reason,
-					event.reasonString
-				)
-			)
+			else {
+				// Dispose even when the error dialog remains visible.
+				wantsStream = false
+				shutdown()
+				_state.value = StreamStateQuit(event.reason, event.reasonString)
+			}
 			is LoginPinRequestEvent -> _state.setValue(
 				StreamStateLoginPinRequest(
 					event.pinIncorrect

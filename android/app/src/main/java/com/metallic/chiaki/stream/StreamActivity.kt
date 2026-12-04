@@ -1122,6 +1122,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 							.create()
 						dialogContents = StreamQuitDialog
 						dialog.show()
+						this.dialog = dialog
 					}
 					else
 						finish()
@@ -1143,6 +1144,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = CreateErrorDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 
@@ -1177,6 +1179,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = PinRequestDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 			is StreamStatePsnError ->

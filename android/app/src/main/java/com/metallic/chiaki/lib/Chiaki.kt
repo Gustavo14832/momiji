@@ -521,7 +521,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 	private val lock = Any()
 	/** Guarded by lock, 0 once freed */
 	private var nativePtr: Long
-	var eventCallback: ((event: Event) -> Unit)? = null
+	@Volatile var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
 	{
@@ -544,7 +544,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 		if(started) return@withNative 0
 		ChiakiNative.sessionStart(it).also { result -> if(result == 0) started = true }
 	} ?: ErrorCode.CANCELED)
-	fun stop() = ErrorCode(withNative { ChiakiNative.sessionStop(it) } ?: ErrorCode.CANCELED)
+	fun stop() = ErrorCode(withNative { if(started) ChiakiNative.sessionStop(it) else 0 } ?: ErrorCode.CANCELED)
 
 	fun dispose()
 	{
