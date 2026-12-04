@@ -10,12 +10,21 @@ on:
 permissions:
   contents: read
 
+# Keep the newest candidate on this branch; avoid redundant dependency downloads.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   android-native-and-kotlin:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Validate decoder timing math (host)
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp test/recovery-timing.c -o "$RUNNER_TEMP/test-recovery-timing"
+          "$RUNNER_TEMP/test-recovery-timing"
       - name: Initialize Android native dependencies
         run: |
           git submodule update --init --depth 1 \
@@ -31,6 +40,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
       # The Ubuntu runner already has Android cmdline tools. Avoid the
       # deprecated setup-android action, which requests removed SDK 'tools'.
       - name: Install host protobuf compiler and Python generator dependencies

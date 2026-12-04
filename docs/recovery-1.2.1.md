@@ -39,3 +39,25 @@ Até essas etapas estarem comprovadas, não rotular artefatos de CI ou desta bra
 Teste local nesta etapa: 14/14 cenarios de packetstats, ASan/UBSan com mutexes POSIX e headers de teste; arquivo C conferido com blob Git 1ce889877d59f1286e358fa12b9175c0bd4a0539. Inclui primeira sequencia arbitraria, lacuna, reordenacao, duplicatas, janelas, concorrencia e rollover. O teste nao usa rede real nem mede latencia. Build aprovado na etapa anterior 8b986df15baed9a68cc9a0462f5664cfab00ae98 (run 47238777601); nao comprova os commits posteriores.
 
 Ainda pendentes de equivalencia e validacao: metricas completas (percentis/RTT real versus fallback), detalhes do decoder e dos testes nativos, interface e traducoes integrais, contratos de audio/PSN/Surface e teste na Box. A identidade de recuperacao continua isolada; nenhum APK de producao foi liberado.
+
+## Terceira etapa: audio, TV e metricas
+
+- 23d0d177c4b24cfbbe5937c11a379cfa24ceaa50: verificacao de configure/start do decoder de audio, metadados PCM, encerramento e descarte de sessao que falhou, propriedade de dialogo.
+- d403f4ac044d13fa81b3ee9abd74f68c534abe04: reconstrucao da tela inicial com barra lateral, configuracoes TV, marca, banner, icone, foco, refresh PSN e identificacao de rede. Ainda nao comprovada em Android TV real.
+- db28a5e2c98234a416e8b78629e049238fcb5088: janela de 256 amostras de fila ate saida do decoder, percentis P95/P99 e idade de amostra, RTT inicial medido separado de fallback. Teste C local 6/6 com ASan/UBSan, sem teste de hardware. Blobs conferidos: recovery-timing.h 3380d6fe90615d42a4fe23051f470974b44870bb, test/recovery-timing.c ac986c19b7f36edeed9fc622643b6522bdc5b834. Este teste foi acrescentado ao CI. Nao equivale a todo o contrato de diagnostico de 94 longs nem a todas as fases da versao de referencia.
+- Nesta etapa foram restaurados 168 textos da referencia extraida, mantendo as chaves e a assinatura dos formatos; 1 entradas incompatíveis ficaram intactas. Nao representa a traducao integral de recursos e arrays.
+
+### Compilacoes verificadas
+
+| Commit | GitHub Actions | Resultado |
+| --- | --- | --- |
+| d27142c1 | [47239615144](https://github.com/Gustavo14832/momiji/actions/runs/47239615144) | Debug aprovado |
+| ea1b4ddc | [47239729531](https://github.com/Gustavo14832/momiji/actions/runs/47239729531) | Debug aprovado |
+| 5c5fe1ae | [47240340099](https://github.com/Gustavo14832/momiji/actions/runs/47240340099) | Debug aprovado |
+| f43df718 | [47240987606](https://github.com/Gustavo14832/momiji/actions/runs/47240987606) | Maven HTTP 429 durante resolucao de dependencias; nao compilou |
+| cc397bbc | [47240671292](https://github.com/Gustavo14832/momiji/actions/runs/47240671292) | Debug aprovado, incluindo alteracoes anteriores |
+
+Aprovacao de debug nao demonstra equivalencia com o APK original, desempenho, funcionamento PSN/XEQ, assinatura de release ou persistencia apos update. Os commits posteriores precisam de seu proprio resultado. O perfil alvo continua 1080p60, HEVC SDR, Vulkan Balanced, nitida 25 Mbps, ajuste manual ate 100 Mbps experimental, sem filtros por padrao. Nao aumentar buffers, bitrate ou prioridade arbitrariamente para fingir ganho. O caminho PCM16 continua; sem prova de audio lossless ou 24 bits originarios do PS5. XEQ e candidato a efeitos de sessao, nao garantia de processamento real.
+
+### Decisao de entrega
+A branch permanece isolada. Ainda faltam paridade integral dos recursos e da interface, contratos de timing/decoder adicionais, detalhes das correcoes anteriores de transporte e importacao, testes nativos e de ciclo de vida equivalentes, release assinada e ensaio na Mi Box S 3a geracao com PS5 remoto, Ethernet, HDMI e XEQ. Nao promover a 1.2.2 de producao apenas por um build bem sucedido. A referencia estavel 1.2.1 deve permanecer instalada.
