@@ -15,6 +15,8 @@
 #include <dlfcn.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
+#include <sys/resource.h>
+#include <errno.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
 // Decode latency is logged once per this many frames
@@ -420,6 +422,9 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user) {
   // Puts the decoded frames on the screen
   if (chiaki_thread_set_current_nice(-8) != CHIAKI_ERR_SUCCESS)
     CHIAKI_LOGW(decoder->log, "Video decoder failed to raise its output thread's priority");
+  errno = 0;
+  int actual_nice = getpriority(PRIO_PROCESS, 0);
+  if(errno == 0) CHIAKI_LOGI(decoder->log, "Video decoder output thread nice: requested -8, effective %d", actual_nice);
 
   while (1) {
     if (__atomic_load_n(&decoder->shutdown_output, __ATOMIC_ACQUIRE)) break;

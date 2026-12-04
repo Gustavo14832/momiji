@@ -27,3 +27,15 @@ Referência: APK 1.2.1-mibox, código 29, 8.533.971 bytes, SHA-256 `4c5f1ccec1ab
 - Só alterar o identificador de recuperação para o de produção, assinar com a chave original e usar versionCode >29 após passar os critérios de paridade. Nunca publicar a chave.
 
 Até essas etapas estarem comprovadas, não rotular artefatos de CI ou desta branch como 1.2.2 de produção. Não fazer merge automático.
+
+## Segunda etapa: recuperacao de rede, video e controle
+
+- d27142c1aaa72e0268c93b5aef41664325b9a3cb: sincronizacao Takion, contagem de pacotes unicos, limpeza PSN mesmo sem WebSocket.
+- ea1b4ddc6d1c45139a79fb8e9d679d52e8266306: validacao de Surface/MediaCodec, propagacao de falhas, troca de Surface, encerramento da thread de saida com espera limitada, serializacao do ciclo PSN e fallback Vulkan.
+- 5c5fe1aeb41733b4862462d4db771ab3642bf8a4: RUDP, FEC zero, erros de envio e cancelamento PSN antes do lock da sessao.
+- f43df71880b0ffd6db7a0d2bc5dbf208cd825053: propriedade de sockets, fechamento de conexoes nao transferidas e cancelamento no caminho de selecao.
+- A fila de snapshots do controle (64 entradas) e o registro de nice efetivo tambem foram reconstruidos.
+
+Teste local nesta etapa: 14/14 cenarios de packetstats, ASan/UBSan com mutexes POSIX e headers de teste; arquivo C conferido com blob Git 1ce889877d59f1286e358fa12b9175c0bd4a0539. Inclui primeira sequencia arbitraria, lacuna, reordenacao, duplicatas, janelas, concorrencia e rollover. O teste nao usa rede real nem mede latencia. Build aprovado na etapa anterior 8b986df15baed9a68cc9a0462f5664cfab00ae98 (run 47238777601); nao comprova os commits posteriores.
+
+Ainda pendentes de equivalencia e validacao: metricas completas (percentis/RTT real versus fallback), detalhes do decoder e dos testes nativos, interface e traducoes integrais, contratos de audio/PSN/Surface e teste na Box. A identidade de recuperacao continua isolada; nenhum APK de producao foi liberado.
