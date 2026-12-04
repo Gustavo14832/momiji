@@ -77,8 +77,10 @@ error_mutex:
 
 CHIAKI_EXPORT void chiaki_rudp_send_buffer_fini(ChiakiRudpSendBuffer *send_buffer)
 {
+	chiaki_mutex_lock(&send_buffer->mutex);
 	send_buffer->should_stop = true;
 	ChiakiErrorCode err = chiaki_cond_signal(&send_buffer->cond);
+	chiaki_mutex_unlock(&send_buffer->mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
 	err = chiaki_thread_join(&send_buffer->thread, NULL);
 	assert(err == CHIAKI_ERR_SUCCESS);
@@ -299,8 +301,9 @@ static void rudp_send_buffer_resend(ChiakiRudpSendBuffer *send_buffer)
 				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries giving up on packet with seqnum %#lx", RUDP_DATA_RESEND_TRIES_MAX, (unsigned long)packet->seq_num);
 				ChiakiSeqNum16 ack_seq_nums[RUDP_SEND_BUFFER_SIZE];
 				size_t ack_seq_nums_count;
+				const ChiakiSeqNum16 expired_seq = packet->seq_num;
 				chiaki_mutex_unlock(&send_buffer->mutex);
-				chiaki_rudp_send_buffer_ack(send_buffer, packet->seq_num, ack_seq_nums, &ack_seq_nums_count);
+				chiaki_rudp_send_buffer_ack(send_buffer, expired_seq, ack_seq_nums, &ack_seq_nums_count);
 				chiaki_mutex_lock(&send_buffer->mutex);
 				if(i > 0)
 					i-= 1;

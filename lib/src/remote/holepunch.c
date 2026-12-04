@@ -415,6 +415,7 @@ typedef struct session_t
     bool ws_thread_exited;
 
     bool main_should_stop;
+    bool cleanup_in_progress;
 
     ChiakiStopPipe notif_pipe;
     ChiakiStopPipe select_pipe;
@@ -843,6 +844,7 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
 
     chiaki_mutex_lock(&session->stop_mutex);
     session->main_should_stop = false;
+    session->cleanup_in_progress = false;
     session->ws_thread_should_stop = false;
     chiaki_mutex_unlock(&session->stop_mutex);
 
@@ -1787,6 +1789,10 @@ offer_cleanup:
 
 CHIAKI_EXPORT void chiaki_holepunch_session_fini(Session* session)
 {
+    chiaki_mutex_lock(&session->stop_mutex);
+    session->cleanup_in_progress = true;
+    session->main_should_stop = false;
+    chiaki_mutex_unlock(&session->stop_mutex);
     // A successfully created server-side session must be removed even when its
     // websocket closed before local cleanup. Only confirmation requires WS.
     chiaki_mutex_lock(&session->state_mutex);
@@ -3808,6 +3814,8 @@ static ChiakiErrorCode check_candidates(
     hints.ai_family = AF_UNSPEC;
     struct addrinfo *addr_remote;
     chiaki_socket_t socks[RANDOM_ALLOCATION_SOCKS_NUMBER];
+    for(int i = 0; i < RANDOM_ALLOCATION_SOCKS_NUMBER; ++i)
+        socks[i] = CHIAKI_INVALID_SOCKET;
 
     if(session->stun_random_allocation)
     {
@@ -3830,7 +3838,7 @@ static ChiakiErrorCode check_candidates(
             if (setsockopt(socks[i], SOL_SOCKET, SO_REUSEPORT, (const void *)&enable, sizeof(int)) < 0)
             {
                 CHIAKI_LOGE(session->log, "check_candidates: setsockopt(SO_REUSEPORT) failed with error " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
-                if (CHIAKI_SOCKET_IS_INVALID(socks[i]))
+                if (!CHIAKI_SOCKET_IS_INVALID(socks[i]))
                 {
                     CHIAKI_SOCKET_CLOSE(socks[i]);
                     socks[i] = CHIAKI_INVALID_SOCKET;
@@ -3993,6 +4001,7 @@ static ChiakiErrorCode check_candidates(
         {
             for(int i=0; i<RANDOM_ALLOCATION_SOCKS_NUMBER; i++)
             {
+                if(CHIAKI_SOCKET_IS_INVALID(socks[i])) continue;
                 if(socks[i] > maxfd)
                     maxfd = socks[i];
                 FD_SET(socks[i], &fds);
@@ -4757,55 +4766,34 @@ static ChiakiErrorCode wait_for_notification(
     uint16_t types, uint64_t timeout_ms)
 {
     uint64_t waiting_since = chiaki_time_now_monotonic_us();
-    uint64_t now = waiting_since;
-    Notification *last_known = NULL;
-
     ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
+    *out = NULL;
     chiaki_mutex_lock(&session->notif_mutex);
-    while (true) {
-        while (session->ws_notification_queue->rear == last_known || session->ws_notification_queue->rear == NULL)
+    while (true)
+    {
+        chiaki_mutex_lock(&session->stop_mutex);
+        bool canceled = session->main_should_stop && !session->cleanup_in_progress;
+        if(canceled) session->main_should_stop = false;
+        chiaki_mutex_unlock(&session->stop_mutex);
+        if(canceled) { err = CHIAKI_ERR_CANCELED; break; }
+        for(Notification *notif = session->ws_notification_queue->front; notif; notif = notif->next)
         {
-            err = chiaki_cond_timedwait(&session->notif_cond, &session->notif_mutex, timeout_ms);
-            if (err == CHIAKI_ERR_TIMEOUT)
+            if(notif->type & types)
             {
-                now = chiaki_time_now_monotonic_us();
-                if ((now - waiting_since) > (timeout_ms * MILLISECONDS_US))
-                {
-                    CHIAKI_LOGE(session->log, "wait_for_notification: Timed out waiting for holepunch session messages");
-                    err = CHIAKI_ERR_TIMEOUT;
-                    goto cleanup;
-                }
-            }
-            assert(err == CHIAKI_ERR_SUCCESS || err == CHIAKI_ERR_TIMEOUT);
-            chiaki_mutex_lock(&session->stop_mutex);
-            if(session->main_should_stop)
-            {
-                session->main_should_stop = false;
-                chiaki_mutex_unlock(&session->stop_mutex);
-                err = CHIAKI_ERR_CANCELED;
-                goto cleanup;
-            }
-            chiaki_mutex_unlock(&session->stop_mutex);
-        }
-        Notification *notif;
-        if(last_known)
-            notif = last_known->next;
-        else
-            notif = session->ws_notification_queue->front;
-        while (notif != NULL && notif != last_known)
-        {
-            if (notif->type & types)
-            {
-                CHIAKI_LOGV(session->log, "wait_for_notification: Found notification of type %d", notif->type);
                 *out = notif;
                 err = CHIAKI_ERR_SUCCESS;
                 goto cleanup;
             }
-            last_known = notif;
-            notif = notif->next;
         }
+        uint64_t elapsed_ms = (chiaki_time_now_monotonic_us() - waiting_since) / MILLISECONDS_US;
+        if(elapsed_ms >= timeout_ms) { err = CHIAKI_ERR_TIMEOUT; break; }
+        // A short bounded wait also observes cancellation even if its signal
+        // arrived before the waiter was registered. No additional frame delay.
+        uint64_t remaining_ms = timeout_ms - elapsed_ms;
+        err = chiaki_cond_timedwait(&session->notif_cond, &session->notif_mutex,
+            remaining_ms > 100 ? 100 : remaining_ms);
+        if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT) break;
     }
-
 cleanup:
     chiaki_mutex_unlock(&session->notif_mutex);
     return err;
