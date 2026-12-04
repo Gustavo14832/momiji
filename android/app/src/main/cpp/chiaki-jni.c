@@ -727,6 +727,13 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetAudioDevice)(JNIEnv *env, jobject obj, 
 	android_chiaki_audio_output_set_device((int32_t)device_id, session->audio_output);
 }
 
+JNIEXPORT void JNICALL JNI_FCN(sessionSetAudioMuted)(JNIEnv *env, jobject obj, jlong ptr, jboolean muted)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(session)
+		android_chiaki_audio_output_set_muted(muted == JNI_TRUE, session->audio_output);
+}
+
 JNIEXPORT jint JNICALL JNI_FCN(sessionGetAudioEffectSessionId)(JNIEnv *env, jobject obj, jlong ptr)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;

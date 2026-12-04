@@ -86,11 +86,13 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 
 	private val audioRouting = AudioRouting(input.context, input.preferences.controllerHeadphones) { session?.let { applyAudioRouting(it) } }
 	private val externalAudioEffects = ExternalAudioEffects(input.context)
+	private val audioFocus = StreamAudioFocus(input.context) { muted -> session?.setAudioMuted(muted) }
 	private val effectsPoll = object : Runnable {
 		override fun run() {
 			val id = if(input.preferences.externalAudioEffects) session?.audioEffectSessionId() ?: 0 else 0
 			externalAudioEffects.refresh(id)
-			if(session != null) mainHandler.postDelayed(this, 500L)
+			if(session != null && input.preferences.externalAudioEffects)
+				mainHandler.postDelayed(this, 500L)
 		}
 	}
 
@@ -111,6 +113,7 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	{
 		mainHandler.removeCallbacks(effectsPoll)
 		externalAudioEffects.close()
+		audioFocus.stop()
 		synchronized(psnLock) {
 			psnAttempt++
 			psnConnection?.cancel()
@@ -205,15 +208,35 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 	private fun startSession(session: Session)
 	{
 		_state.value = StreamStateConnecting
-		session.eventCallback = this::eventCallback
+		this.session = session
+		session.eventCallback = { event ->
+			if(this.session === session)
+			{
+				if(event is QuitEvent) mainHandler.post {
+					if(this.session === session) {
+						mainHandler.removeCallbacks(effectsPoll)
+						externalAudioEffects.close()
+						audioFocus.stop()
+					}
+				}
+				eventCallback(event)
+			}
+		}
+		session.setAudioMuted(true)
 		applyAudioRouting(session)
-		session.start()
+		val startResult = session.start()
+		if(!startResult.isSuccess)
+		{
+			shutdown()
+			_state.value = StreamStateCreateError(CreateError(startResult))
+			return
+		}
 		val surface = surface
 		if(surface != null)
 			session.setSurface(surface)
-		this.session = session
+		audioFocus.request()
 		mainHandler.removeCallbacks(effectsPoll)
-		mainHandler.post(effectsPoll)
+		if(input.preferences.externalAudioEffects) mainHandler.post(effectsPoll)
 	}
 
 	private fun isCurrentPsnAttempt(attempt: Int) = synchronized(psnLock) { attempt == psnAttempt }

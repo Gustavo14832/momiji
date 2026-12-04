@@ -100,6 +100,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetMotion(ptr: Long, gyroX: Float, gyroY: Float, gyroZ: Float, accelX: Float, accelY: Float, accelZ: Float, timestampUs: Int)
 		@JvmStatic external fun sessionSetAudioDevice(ptr: Long, deviceId: Int)
 		@JvmStatic external fun sessionGetAudioEffectSessionId(ptr: Long): Int
+		@JvmStatic external fun sessionSetAudioMuted(ptr: Long, muted: Boolean)
 		@JvmStatic external fun sessionSetHapticsDevice(ptr: Long, deviceId: Int)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionGotoBed(ptr: Long): Int
@@ -608,6 +609,8 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 
 	/** Positive only after an AAudio effects-compatible output stream starts. */
 	fun audioEffectSessionId(): Int = withNative { ChiakiNative.sessionGetAudioEffectSessionId(it) } ?: 0
+
+	fun setAudioMuted(muted: Boolean) { withNative { ChiakiNative.sessionSetAudioMuted(it, muted) } }
 
 	fun setSurface(surface: Surface?)
 	{

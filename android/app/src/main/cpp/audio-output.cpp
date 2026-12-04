@@ -57,6 +57,7 @@ struct AudioOutput
 	bool use_opensl = false;
 	bool enable_external_effects = false;
 	std::atomic<int32_t> effect_session_id{0};
+	std::atomic<bool> muted{true};
 	// Picked by the app, e.g. HDMI instead of a controller's headphone jack, see android_chiaki_audio_output_set_device()
 	int32_t device_id = oboe::kUnspecified;
 	std::mutex stream_mutex;
@@ -89,57 +90,57 @@ static void open_stream(AudioOutput *ao)
 		ao->old_streams.push_back(std::move(ao->stream));
 	}
 
-	oboe::AudioStreamBuilder builder;
-	// Shared: exclusive streams are refused or dropped by some HDMI outputs, e.g. on TV boxes
-	builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
-		->setSharingMode(oboe::SharingMode::Shared)
-		->setUsage(oboe::Usage::Game)
-		->setFormat(oboe::AudioFormat::I16)
-		->setChannelCount(ao->channels)
-		->setSampleRate(ao->rate)
-		->setCallback(&ao->stream_callback);
-	// External effects are only supported through AAudio on API 28+.
-	// The ordinary playback path remains available when effects cannot open.
+	// Try AAudio with a real effects session first. A failure to open OR start
+	// is not a reason to lose sound: retry ordinary playback once.
 	const bool request_effects = ao->enable_external_effects && !ao->use_opensl
 		&& android_get_device_api_level() >= 28;
-	if(request_effects)
-		builder.setSessionId(oboe::SessionId::Allocate);
-	if(ao->device_id != oboe::kUnspecified)
-		builder.setDeviceId(ao->device_id); // OpenSL ES can't pick the device
-	else if(ao->use_opensl)
-		builder.setAudioApi(oboe::AudioApi::OpenSLES);
-
-	auto result = builder.openManagedStream(ao->stream);
-	if(result != oboe::Result::OK && request_effects)
+	const int attempts = request_effects ? 2 : 1;
+	for(int attempt = 0; attempt < attempts; ++attempt)
 	{
-		CHIAKI_LOGW(ao->log, "Effect-compatible output unavailable, retrying ordinary audio");
-		builder.setSessionId(oboe::SessionId::None);
-		result = builder.openManagedStream(ao->stream);
-	}
-	if(result == oboe::Result::OK)
-		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream on device %d", (int)ao->stream->getDeviceId());
-	else
-	{
-		CHIAKI_LOGE(ao->log, "Audio Output failed to open Oboe stream: %s", oboe::convertToText(result));
-		return;
-	}
-
-	result = ao->stream->start();
-	if(result == oboe::Result::OK)
-	{
-		if(request_effects && ao->stream->getAudioApi() == oboe::AudioApi::AAudio)
+		const bool effects = request_effects && attempt == 0;
+		oboe::AudioStreamBuilder builder;
+		builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
+			->setSharingMode(oboe::SharingMode::Shared)
+			->setUsage(oboe::Usage::Game)
+			->setFormat(oboe::AudioFormat::I16)
+			->setChannelCount(ao->channels)
+			->setSampleRate(ao->rate)
+			->setCallback(&ao->stream_callback);
+		if(effects)
 		{
-			const auto id = static_cast<int32_t>(ao->stream->getSessionId());
-			if(id > 0)
-				ao->effect_session_id.store(id, std::memory_order_release);
+			builder.setAudioApi(oboe::AudioApi::AAudio);
+			builder.setSessionId(oboe::SessionId::Allocate);
 		}
-		CHIAKI_LOGI(ao->log, "Audio output started: backend=%d rate=%d channels=%d format=%d effect_session=%d",
-			(int)ao->stream->getAudioApi(), (int)ao->stream->getSampleRate(),
-			(int)ao->stream->getChannelCount(), (int)ao->stream->getFormat(),
-			(int)ao->effect_session_id.load(std::memory_order_acquire));
+		if(ao->device_id != oboe::kUnspecified)
+			builder.setDeviceId(ao->device_id);
+		else if(ao->use_opensl)
+			builder.setAudioApi(oboe::AudioApi::OpenSLES);
+		auto result = builder.openManagedStream(ao->stream);
+		if(result == oboe::Result::OK && ao->stream)
+			result = ao->stream->start();
+		if(result == oboe::Result::OK && ao->stream)
+		{
+			if(effects && ao->stream->getAudioApi() == oboe::AudioApi::AAudio)
+			{
+				const auto id = static_cast<int32_t>(ao->stream->getSessionId());
+				if(id > 0)
+					ao->effect_session_id.store(id, std::memory_order_release);
+			}
+			CHIAKI_LOGI(ao->log, "Audio output started: backend=%d rate=%d channels=%d format=%d effect_session=%d",
+				(int)ao->stream->getAudioApi(), (int)ao->stream->getSampleRate(),
+				(int)ao->stream->getChannelCount(), (int)ao->stream->getFormat(),
+				(int)ao->effect_session_id.load(std::memory_order_acquire));
+			return;
+		}
+		CHIAKI_LOGW(ao->log, "Audio output open/start failed (%s), effects requested=%d",
+			oboe::convertToText(result), (int)effects);
+		if(ao->stream)
+		{
+			ao->stream->close();
+			ao->old_streams.push_back(std::move(ao->stream));
+		}
 	}
-	else
-		CHIAKI_LOGE(ao->log, "Audio Output failed to start Oboe stream: %s", oboe::convertToText(result));
+	CHIAKI_LOGE(ao->log, "Audio output could not be started");
 }
 
 extern "C" void *android_chiaki_audio_output_new(ChiakiLog *log, bool enable_external_effects)
@@ -148,6 +149,12 @@ extern "C" void *android_chiaki_audio_output_new(ChiakiLog *log, bool enable_ext
 	r->log = log;
 	r->enable_external_effects = enable_external_effects;
 	return r;
+}
+
+extern "C" void android_chiaki_audio_output_set_muted(bool muted, void *audio_output)
+{
+	if(audio_output)
+		reinterpret_cast<AudioOutput *>(audio_output)->muted.store(muted, std::memory_order_release);
 }
 
 extern "C" int32_t android_chiaki_audio_output_effect_session_id(void *audio_output)
@@ -269,6 +276,9 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		memset(buf + buf_size_delivered, 0, buf_size_requested - buf_size_delivered);
 	}
 
+	// Drain the queue even while muted. Muting must not replay earlier PCM on regain.
+	if(audio_output->muted.load(std::memory_order_acquire))
+		memset(buf, 0, buf_size_requested);
 	return oboe::DataCallbackResult::Continue;
 }
 
@@ -283,6 +293,7 @@ void AudioOutputCallback::onErrorAfterClose(oboe::AudioStream *stream, oboe::Res
 	std::lock_guard<std::mutex> lock(audio_output->stream_mutex);
 	if(stream != audio_output->stream.get())
 		return; // already replaced by android_chiaki_audio_output_set_device()
+	audio_output->effect_session_id.store(0, std::memory_order_release);
 	// The output device changed (e.g. HDMI audio was rerouted), which closes the stream.
 	// Oboe calls this on its own thread, where opening a new stream is allowed.
 	if(error == oboe::Result::ErrorDisconnected)
