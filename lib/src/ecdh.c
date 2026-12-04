@@ -82,27 +82,32 @@ CHIAKI_EXPORT void chiaki_ecdh_fini(ChiakiECDH *ecdh)
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_set_local_key(ChiakiECDH *ecdh, const uint8_t *private_key, size_t private_key_size, const uint8_t *public_key, size_t public_key_size)
 {
 #ifdef CHIAKI_LIB_ENABLE_MBEDTLS
-	//https://tls.mbed.org/discussions/generic/publickey-binary-data-in-der
-	// Load keys from buffers (i.e: config file)
-	// TODO test
+	mbedtls_mpi scalar;
+	mbedtls_ecp_point supplied, derived;
+	mbedtls_mpi_init(&scalar);
+	mbedtls_ecp_point_init(&supplied);
+	mbedtls_ecp_point_init(&derived);
 
-	// public
-	int r = 0;
-	r = mbedtls_ecp_point_read_binary(&ecdh->ctx.grp, &ecdh->ctx.Q, public_key, public_key_size);
-	if(r != 0)
-		return CHIAKI_ERR_UNKNOWN;
-
-	// secret
-	r = mbedtls_mpi_read_binary(&ecdh->ctx.d, private_key, private_key_size);
-	if(r != 0)
-		return CHIAKI_ERR_UNKNOWN;
-
-	// regen key
-	r = mbedtls_ecdh_gen_public(&ecdh->ctx.grp, &ecdh->ctx.d, &ecdh->ctx.Q, mbedtls_ctr_drbg_random, &ecdh->drbg);
-	if(r != 0)
-		return CHIAKI_ERR_UNKNOWN;
-
-	return CHIAKI_ERR_SUCCESS;
+	int r = mbedtls_mpi_read_binary(&scalar, private_key, private_key_size);
+	if(r == 0)
+		r = mbedtls_ecp_point_read_binary(&ecdh->ctx.grp, &supplied, public_key, public_key_size);
+	if(r == 0)
+		r = mbedtls_ecp_mul(&ecdh->ctx.grp, &derived, &scalar, &ecdh->ctx.grp.G,
+				mbedtls_ctr_drbg_random, &ecdh->drbg);
+	if(r == 0)
+		r = mbedtls_ecp_point_cmp(&supplied, &derived);
+	if(r == 0)
+	{
+		// Commit the validated pair together, preserving the old keys on failure.
+		mbedtls_mpi_swap(&ecdh->ctx.d, &scalar);
+		mbedtls_mpi_swap(&ecdh->ctx.Q.X, &derived.X);
+		mbedtls_mpi_swap(&ecdh->ctx.Q.Y, &derived.Y);
+		mbedtls_mpi_swap(&ecdh->ctx.Q.Z, &derived.Z);
+	}
+	mbedtls_ecp_point_free(&derived);
+	mbedtls_ecp_point_free(&supplied);
+	mbedtls_mpi_free(&scalar);
+	return r == 0 ? CHIAKI_ERR_SUCCESS : CHIAKI_ERR_INVALID_DATA;
 #else
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
 
