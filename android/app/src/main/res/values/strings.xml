@@ -428,4 +428,8 @@
     <string name="help_not_found_remote_play">Turn on Remote Play on the console: on a PS5 in Settings > System > Remote Play, on a PS4 in Settings > Remote Play Connection Settings.</string>
     <string name="help_not_found_ip">Still not found? Add the console by its IP address, which it shows in Settings > Network > Connection Status.</string>
     <string name="help_not_found_away">Away from home? Sign in to PlayStation Network in Settings > Play away from home.</string>
+    <string name="stream_stats_network_age"> · medido há %1$.1f s</string>
+    <string name="stream_stats_network_unmeasured">%1$.1f Mbps de vídeo reconstruído · %2$.2f%% de perda de pacotes · RTT inicial indisponível</string>
+    <string name="stream_stats_decoder_output">Fila → saída: média de %1$.2f ms · P95 %2$.2f · P99 %3$.2f · n=%4$d · última há %5$.1f s</string>
+    <string name="stream_stats_decoder_no_samples">Fila → saída: ainda sem amostras de saída correlacionadas</string>
 </resources>

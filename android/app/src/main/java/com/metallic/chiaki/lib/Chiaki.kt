@@ -105,6 +105,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionGotoBed(ptr: Long): Int
 		@JvmStatic external fun sessionGetStats(ptr: Long, stats: FloatArray)
+		@JvmStatic external fun sessionGetDecoderTiming(ptr: Long, values: LongArray)
 		@JvmStatic external fun sessionLogInfo(ptr: Long, text: String)
 		@JvmStatic external fun holepunchListDevices(result: CreateResult, token: String, ps5: Boolean): Array<HolepunchDevice>?
 		@JvmStatic external fun holepunchCreate(token: String, logFile: String?, logVerbose: Boolean): Long
@@ -498,8 +499,12 @@ data class StreamStats(
 	val fecRecovered: Long,
 	val fecFailed: Long,
 	val referenceSubstituted: Long,
-	val decoderRejected: Long
+	val decoderRejected: Long,
+	val decoderTiming: DecoderTiming
 )
+
+data class DecoderTiming(val averageUs: Long, val p95Us: Long, val p99Us: Long,
+	val maxUs: Long, val count: Long, val sampleAgeUs: Long, val rttAgeUs: Long)
 
 /**
  * @param holepunch a connection through PSN that the session takes over, with its log instead of logFile
@@ -646,9 +651,10 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 	fun getStats(): StreamStats?
 	{
 		val stats = FloatArray(14)
-		withNative { ChiakiNative.sessionGetStats(it, stats) } ?: return null
+		val timing = LongArray(7)
+		withNative { ChiakiNative.sessionGetStats(it, stats); ChiakiNative.sessionGetDecoderTiming(it, timing) } ?: return null
 		return StreamStats(stats[0], stats[1], stats[2], stats[3].toLong(), stats[4], stats[5], stats[6], stats[7],
-			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong())
+			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong(), DecoderTiming(timing[0], timing[1], timing[2], timing[3], timing[4], timing[5], timing[6]))
 	}
 
 	/**

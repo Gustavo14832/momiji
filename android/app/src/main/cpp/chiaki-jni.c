@@ -793,10 +793,11 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 		bitrate = (jfloat)((double)(bytes - session->stats_video_bytes) * 8.0 / (now - session->stats_video_us));
 	session->stats_video_us = now;
 	session->stats_video_bytes = bytes;
+	uint64_t measured_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
 	jfloat stats[14] = {
 		bitrate,
 		received_new + lost_new > 0 ? (jfloat)lost_new / (jfloat)(received_new + lost_new) : 0.0f,
-		(jfloat)(session->session.rtt_us / 1000.0),
+		measured_at ? (jfloat)(session->session.rtt_us / 1000.0) : -1.0f,
 		(jfloat)__atomic_load_n(&decoder->frames_rendered, __ATOMIC_RELAXED),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_avg_us, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_max_us, __ATOMIC_RELAXED) / 1000.0),
@@ -810,6 +811,24 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED)
 	};
 	E->SetFloatArrayRegion(env, stats_array, 0, 14, stats);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(sessionGetDecoderTiming)(JNIEnv *env, jobject obj, jlong ptr, jlongArray values)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	AndroidChiakiVideoDecoder *decoder = &session->video_decoder;
+	MomijiTimingWindow snapshot;
+	chiaki_mutex_lock(&decoder->codec_mutex);
+	snapshot = decoder->output_timing;
+	chiaki_mutex_unlock(&decoder->codec_mutex);
+	// Sort only on diagnostic reads, not on the decoder's output thread.
+	MomijiTimingSummary t = momiji_timing_summary(&snapshot);
+	uint64_t now = chiaki_time_now_monotonic_us();
+	uint64_t rtt_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
+	jlong data[7] = { (jlong)t.average, (jlong)t.p95, (jlong)t.p99, (jlong)t.maximum,
+		(jlong)t.count, t.last_us && now >= t.last_us ? (jlong)(now - t.last_us) : -1,
+		rtt_at && now >= rtt_at ? (jlong)(now - rtt_at) : -1 };
+	if(E->GetArrayLength(env, values) >= 7) E->SetLongArrayRegion(env, values, 0, 7, data);
 }
 
 /** Writes a line from the app into the session's log, e.g. what the phone did during the stream */

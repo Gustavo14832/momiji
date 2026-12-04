@@ -7,6 +7,7 @@
 
 #include <chiaki/log.h>
 #include <chiaki/thread.h>
+#include "recovery-timing.h"
 
 typedef struct AMediaCodec AMediaCodec;
 typedef struct ANativeWindow ANativeWindow;
@@ -30,6 +31,7 @@ typedef struct android_chiaki_video_decoder_t {
   // decoder takes
   uint64_t queued_us[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
   uint64_t queued_pts[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
+  MomijiTimingWindow output_timing; // guarded by codec_mutex
   uint64_t latency_sum_us;
   uint64_t latency_max_us;
   uint32_t latency_count;

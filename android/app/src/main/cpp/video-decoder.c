@@ -33,6 +33,7 @@ android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder,
   decoder->log = log;
   decoder->codec = NULL;
   decoder->timestamp_cur = 0;
+  memset(&decoder->output_timing, 0, sizeof(decoder->output_timing));
   decoder->target_width = target_width;
   decoder->target_height = target_height;
   decoder->target_codec = codec;
@@ -376,11 +377,13 @@ beach:
 }
 
 static void track_latency(AndroidChiakiVideoDecoder *decoder,
-                          uint64_t timestamp) {
+                          uint64_t timestamp, uint64_t output_us) {
   const size_t slot = timestamp % ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS;
   chiaki_mutex_lock(&decoder->codec_mutex);
   uint64_t queued = decoder->queued_pts[slot] == timestamp ? decoder->queued_us[slot] : 0;
   if (queued) decoder->queued_us[slot] = 0;
+  if (queued && output_us >= queued)
+    momiji_timing_push(&decoder->output_timing, output_us - queued, output_us);
   chiaki_mutex_unlock(&decoder->codec_mutex);
   if (!queued) return;
   uint64_t latency = chiaki_time_now_monotonic_us() - queued;
@@ -432,11 +435,12 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user) {
     AMediaCodecBufferInfo info = { .offset = 0, .size = -1, .presentationTimeUs = -1, .flags = 0 };
     ssize_t status = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, 50000);
     if (status >= 0 && info.size >= 0 && info.presentationTimeUs >= 0) {
+      uint64_t output_us = chiaki_time_now_monotonic_us();
       media_status_t released = AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status,
                                       info.size != 0);
       if (released == AMEDIA_OK && info.size != 0) {
         __atomic_add_fetch(&decoder->frames_rendered, 1, __ATOMIC_RELAXED);
-        track_latency(decoder, (uint64_t)info.presentationTimeUs);
+        track_latency(decoder, (uint64_t)info.presentationTimeUs, output_us);
       }
       if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
         CHIAKI_LOGI(decoder->log, "AMediaCodec reported EOS");
