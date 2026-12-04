@@ -87,7 +87,7 @@ class PsnAccount(context: Context)
     private fun validToken(): String? {
         val access = preferences.getString(KEY_ACCESS_TOKEN, null)
         return access?.takeIf {
-            preferences.getLong(KEY_EXPIRES_AT, 0) - REFRESH_MARGIN_MS > System.currentTimeMillis()
+            it.isNotEmpty() && preferences.getLong(KEY_EXPIRES_AT, 0) > System.currentTimeMillis() + REFRESH_MARGIN_MS
         }
     }
 

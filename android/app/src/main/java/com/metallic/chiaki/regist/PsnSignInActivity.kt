@@ -93,9 +93,12 @@ class PsnSignInActivity: AppCompatActivity()
 		codeReceived = false
 		binding.statusTextView.visibility = View.GONE
 		binding.webView.visibility = View.VISIBLE
-		webSession?.clearThen {
-			if(!isDestroyed && !isFinishing && signInAttempt === attempt)
+		webSession?.clearThen { cleaned ->
+			if(isDestroyed || isFinishing || signInAttempt !== attempt) return@clearThen
+			if(cleaned)
 				binding.webView.loadUrl(PsnAuth.loginUrl(purpose))
+			else
+				showError(getString(R.string.psn_sign_in_cleanup_failed))
 		}
 	}
 

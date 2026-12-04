@@ -10,7 +10,7 @@ import android.util.Log
 /** Serializes process-global WebView cookie cleanup; only the current owner may load. */
 internal class PsnWebSession {
     companion object {
-        private data class Task(val owner: Long, val after: (() -> Unit)?)
+        private data class Task(val owner: Long, val after: ((Boolean) -> Unit)?)
         private val main = Handler(Looper.getMainLooper())
         private var sequence = 0L
         private var owner = 0L
@@ -29,9 +29,12 @@ internal class PsnWebSession {
                     // Do not load a new sign-in if cleanup itself failed.
                     val cleaned = ok && runCatching { WebStorage.getInstance().deleteAllData() }.isSuccess
                     clearing = false
-                    if(cleaned && task.owner == owner) task.after?.invoke()
                     if(!cleaned) Log.w("PsnWebSession", "Cookie cleanup failed")
-                    drain()
+                    try {
+                        if(task.owner == owner) task.after?.invoke(cleaned)
+                    } finally {
+                        drain()
+                    }
                 }
             }
             try {
@@ -50,7 +53,7 @@ internal class PsnWebSession {
         owner = id
     }
 
-    fun clearThen(after: () -> Unit) {
+    fun clearThen(after: (Boolean) -> Unit) {
         checkMain()
         if(id != owner) return
         pending = Task(id, after)

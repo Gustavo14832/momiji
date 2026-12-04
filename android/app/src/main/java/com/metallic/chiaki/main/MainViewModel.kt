@@ -85,9 +85,7 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			.addTo(disposable)
 	}
 	private var psnRefresh: Disposable? = null
-	private var psnRefreshedAtMs: Long? = null
-	private var psnSelectionRevision: Long? = null
-	private var psnRequestGeneration = 0L
+	private val consoleRefresh = PsnConsoleRefresh(PSN_REFRESH_INTERVAL_MS)
 	private val _psnLoading = MutableLiveData(false)
 	val psnLoading: LiveData<Boolean> get() = _psnLoading
 	private val _psnListFailed = MutableLiveData(false)
@@ -239,13 +237,10 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	fun refreshPsnConsoles(force: Boolean = false)
 	{
 		val revision = psnAccount.selectionRevision
-		if(psnSelectionRevision != revision)
+		if(consoleRefresh.select(revision))
 		{
-			psnRequestGeneration++
 			psnRefresh?.dispose()
 			psnRefresh = null
-			psnRefreshedAtMs = null
-			psnSelectionRevision = revision
 			_psnLoading.value = false
 			_psnListFailed.value = false
 			psnDevices.onNext(Optional.empty())
@@ -253,24 +248,17 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 		}
 		if(!psnAccount.isSignedIn)
 		{
-			psnRequestGeneration++
+			consoleRefresh.invalidate()
 			psnRefresh?.dispose()
 			psnRefresh = null
-			psnRefreshedAtMs = null
 			_psnLoading.value = false
 			_psnListFailed.value = false
 			psnDevices.onNext(Optional.empty())
 			return
 		}
-		if(psnRefresh?.isDisposed == false)
-			return
-		val refreshedAt = psnRefreshedAtMs
-		if(!force && refreshedAt != null && SystemClock.elapsedRealtime() - refreshedAt < PSN_REFRESH_INTERVAL_MS)
-			return
-		val generation = ++psnRequestGeneration
+		val generation = consoleRefresh.begin(SystemClock.elapsedRealtime(), force) ?: return
 		_psnLoading.value = true
 		_psnListFailed.value = false
-		fun current() = generation == psnRequestGeneration && revision == psnAccount.selectionRevision
 		psnRefresh = Single.fromCallable { HolepunchDevice.list(psnAccount.accessToken(revision), true) }
 			.retry(PSN_LIST_RETRIES) {
 				psnAccount.selectionRevision == revision &&
@@ -279,13 +267,12 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			.subscribeOn(Schedulers.io())
 			.observeOn(AndroidSchedulers.mainThread())
 			.subscribe({ devices ->
-				if(current()) {
+				if(consoleRefresh.finish(generation, psnAccount.selectionRevision, SystemClock.elapsedRealtime())) {
 					_psnLoading.value = false
-					psnRefreshedAtMs = SystemClock.elapsedRealtime()
 					psnDevices.onNext(Optional.of(devices))
 				}
 			}, { error ->
-				if(current()) {
+				if(consoleRefresh.finish(generation, psnAccount.selectionRevision, null)) {
 					_psnLoading.value = false
 					_psnListFailed.value = true
 					Log.e(TAG, "Listing the consoles on PSN failed", error)
