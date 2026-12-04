@@ -2,4 +2,6 @@
     <string name="away_vulkan_title">HEVC com Vulkan (PS5)</string>
     <string name="away_vulkan_summary">Usa HEVC SDR com apresentação Vulkan ao jogar longe de casa. Se o renderizador falhar, usa a superfície direta.</string>
     <string name="away_vulkan_fallback">Vulkan indisponível · superfície direta</string>
+    <string name="preferences_audio_xeq_title">Equalizador externo (XEQ)</string>
+    <string name="preferences_audio_xeq_summary">Disponibiliza a sessão de áudio para efeitos do Android, como o XEQ. Exige equalizador compatível e pode aumentar o atraso do som. Desative se perceber dessincronia.</string>
 </resources>
