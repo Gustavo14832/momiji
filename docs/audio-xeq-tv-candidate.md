@@ -69,3 +69,22 @@ clang -std=gnu11 -O1 -g -fsanitize=address,undefined \
   lib/src/time.c -pthread -lmediandk -o ./audio-device
 timeout 15 ./audio-device
 ```
+
+## Saída AAudio com a sessão de efeitos no Android
+
+No SM-A505F/API 33, um ensaio nativo da saída Oboe real reproduziu comportamento indefinido ao ler o ID de efeitos positivo. A revisão de Oboe fixada representava IDs com um enum C++ de faixa insuficiente. A configuração CMake gera no diretório de build o cabeçalho com o tipo subjacente `int32_t` e o utiliza tanto no Oboe quanto no consumidor JNI. A revisão do submódulo continua reproduzível. Com ASan e UBSan configurado para encerrar no primeiro erro, passaram seis aberturas de saída AAudio a 48 kHz e PCM16. Os perfis mono/estéreo com integração desligada, ligada e desligada novamente retornaram respectivamente zero, IDs positivos e zero. O ensaio enviou silêncio e exercitou a alocação, a substituição e a liberação da saída. A escuta e o processamento pelo XEQ no HDMI da Xiaomi requerem o dispositivo alvo.
+
+A candidata conserva uma tentativa de reabrir a sessão de efeitos após a primeira desconexão que tinha ID válido. Se houver nova desconexão, tenta reprodução comum e respeita o roteamento explícito. Desconexões repetidas encerram a tentativa automática até mudar a rota ou o formato. O teste C++ da política percorre as transições em simulação. Os totais de quadros PCM preenchidos com silêncio e de amostras descartadas por fila cheia passam a ser registrados ao encerrar cada sessão, incluindo a partida. Esses contadores medem a fila do aplicativo. Para medir um xrun do driver, latência A/V ou atraso analógico, é necessário observar a saída real.
+
+```sh
+# No Termux com os compiladores, CMake, Ninja e o submódulo Oboe disponíveis
+git submodule update --init android/app/src/main/cpp/oboe
+cmake -S test/android-audio-device -B build-audio-device -G Ninja \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=undefined' \
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=undefined'
+cmake --build build-audio-device
+timeout 20 build-audio-device/audio-effects
+c++ -std=c++17 -Iandroid/app/src/main/cpp test/recovery-audio-reconnect.cpp -o ./audio-reconnect
+./audio-reconnect
+```

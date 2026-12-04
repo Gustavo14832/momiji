@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.16)
+project(momiji_audio_device LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(native "${repo}/android/app/src/main/cpp")
+include("${repo}/android/app/oboe.cmake")
+
+add_executable(audio-effects android-audio-effects.cpp "${native}/audio-output.cpp" "${repo}/lib/src/log.c")
+target_include_directories(audio-effects PRIVATE "${native}" "${repo}/lib/include")
+target_link_libraries(audio-effects PRIVATE oboe android log dl OpenSLES)

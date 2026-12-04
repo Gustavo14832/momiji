@@ -24,4 +24,6 @@ san=${TV_SANITIZERS--fsanitize=address,undefined}
 "$build/audio-order"
 "$cxx" -std=c++17 $san -I"$cpp" test/recovery-pcm-queue.cpp -o "$build/pcm-queue"
 "$build/pcm-queue"
+"$cxx" -std=c++17 $san -I"$cpp" test/recovery-audio-reconnect.cpp -o "$build/audio-reconnect"
+"$build/audio-reconnect"
 python3 test/tv-resources.py

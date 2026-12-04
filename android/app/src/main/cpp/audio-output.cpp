@@ -2,6 +2,7 @@
 
 #include "audio-output.h"
 
+#include "audio-reconnect.hpp"
 #include "circular-buf.hpp"
 
 #include <chiaki/log.h>
@@ -54,7 +55,7 @@ struct AudioOutput
 	uint32_t rate = 0;
 	// AAudio streams get disconnected over and over on some devices (e.g. Rockchip TV boxes
 	// that play on HDMI and the speaker at once), OpenSL ES goes through AudioTrack, which copes
-	bool use_opensl = false;
+	AudioReconnect reconnect = AudioReconnect::Normal;
 	bool enable_external_effects = false;
 	std::atomic<int32_t> effect_session_id{0};
 	std::atomic<bool> muted{true};
@@ -66,6 +67,9 @@ struct AudioOutput
 
 	// Bytes in buf. Signed, as the stream's callback can count a pop before the frame's push is counted.
 	std::atomic<int64_t> queued{0};
+	// Per playback session, including startup and route changes.
+	std::atomic<uint64_t> zero_filled_frames{0};
+	std::atomic<uint64_t> dropped_samples{0};
 	// The lowest the buffer got in the current window, and how long the window is so far.
 	// Only the stream's callback uses these.
 	int64_t window_lowest = INT64_MAX;
@@ -103,7 +107,7 @@ static void open_stream(AudioOutput *ao, bool reset_pcm = false)
 
 	// Try AAudio with a real effects session first. A failure to open OR start
 	// is not a reason to lose sound: retry ordinary playback once.
-	const bool request_effects = ao->enable_external_effects && !ao->use_opensl
+	const bool request_effects = ao->enable_external_effects && ao->reconnect != AudioReconnect::Compatibility
 		&& android_get_device_api_level() >= 28;
 	const int attempts = request_effects ? 2 : 1;
 	for(int attempt = 0; attempt < attempts; ++attempt)
@@ -124,7 +128,7 @@ static void open_stream(AudioOutput *ao, bool reset_pcm = false)
 		}
 		if(ao->device_id != oboe::kUnspecified)
 			builder.setDeviceId(ao->device_id);
-		else if(ao->use_opensl)
+		else if(ao->reconnect == AudioReconnect::Compatibility)
 			builder.setAudioApi(oboe::AudioApi::OpenSLES);
 		auto result = builder.openManagedStream(ao->stream);
 		if(result == oboe::Result::OK && ao->stream)
@@ -183,6 +187,9 @@ extern "C" void android_chiaki_audio_output_free(void *audio_output)
 	ao->effect_session_id.store(0, std::memory_order_release);
 	ao->stream = nullptr;
 	ao->old_streams.clear();
+	CHIAKI_LOGI(ao->log, "Audio PCM queue totals: zero-filled playback frames=%llu, dropped decoded samples=%llu",
+		(unsigned long long)ao->zero_filled_frames.load(std::memory_order_relaxed),
+		(unsigned long long)ao->dropped_samples.load(std::memory_order_relaxed));
 	delete ao;
 }
 
@@ -190,6 +197,7 @@ extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t
 {
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
 	std::lock_guard<std::mutex> lock(ao->stream_mutex);
+	ao->reconnect = AudioReconnect::Normal;
 	ao->channels = channels;
 	ao->rate = rate;
 	open_stream(ao, true);
@@ -202,6 +210,7 @@ extern "C" void android_chiaki_audio_output_set_device(int32_t device_id, void *
 	if(device_id == ao->device_id)
 		return;
 	ao->device_id = device_id;
+	ao->reconnect = AudioReconnect::Normal;
 	if(!ao->channels)
 		return; // the stream isn't open yet
 	CHIAKI_LOGI(ao->log, "Audio Output switching to device %d", (int)device_id);
@@ -216,7 +225,7 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 	size_t pushed = ao->buf.Push(reinterpret_cast<uint8_t *>(buf), buf_size);
 	ao->queued.fetch_add(static_cast<int64_t>(pushed), std::memory_order_relaxed);
 	if(pushed < buf_size)
-		CHIAKI_LOGW(ao->log, "Audio Output Buffer Overflow!");
+		ao->dropped_samples.fetch_add((buf_size - pushed) / sizeof(int16_t), std::memory_order_relaxed);
 
 	int32_t skipped_ms = ao->skipped_ms.exchange(0, std::memory_order_relaxed);
 	if(skipped_ms)
@@ -283,7 +292,8 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 
 	if(buf_size_delivered < buf_size_requested)
 	{
-		CHIAKI_LOGV(audio_output->log, "Audio Output Buffer Underflow!");
+		audio_output->zero_filled_frames.fetch_add((buf_size_requested - buf_size_delivered) / bytes_per_frame,
+			std::memory_order_relaxed);
 		memset(buf + buf_size_delivered, 0, buf_size_requested - buf_size_delivered);
 	}
 
@@ -304,13 +314,25 @@ void AudioOutputCallback::onErrorAfterClose(oboe::AudioStream *stream, oboe::Res
 	std::lock_guard<std::mutex> lock(audio_output->stream_mutex);
 	if(stream != audio_output->stream.get())
 		return; // already replaced by android_chiaki_audio_output_set_device()
-	audio_output->effect_session_id.store(0, std::memory_order_release);
-	// The output device changed (e.g. HDMI audio was rerouted), which closes the stream.
-	// Oboe calls this on its own thread, where opening a new stream is allowed.
-	if(error == oboe::Result::ErrorDisconnected)
+	const int32_t previous_id = audio_output->effect_session_id.exchange(0, std::memory_order_acq_rel);
+	if(error != oboe::Result::ErrorDisconnected)
+		return;
+
+	audio_output->reconnect = next_audio_reconnect(audio_output->reconnect, previous_id > 0);
+	switch(audio_output->reconnect)
 	{
-		CHIAKI_LOGI(audio_output->log, "Audio Output reopening Oboe stream with OpenSL ES after disconnect");
-		audio_output->use_opensl = true;
-		open_stream(audio_output);
+	case AudioReconnect::RetryEffects:
+		CHIAKI_LOGI(audio_output->log, "Audio output disconnected; reopening the effects session once");
+		break;
+	case AudioReconnect::Compatibility:
+		// OpenSL ES ignores explicit device IDs. Keep Android's routable
+		// backend when HDMI was selected over a USB controller headset.
+		CHIAKI_LOGI(audio_output->log, "Audio output disconnected; retrying ordinary playback on device %d",
+			(int)audio_output->device_id);
+		break;
+	default:
+		CHIAKI_LOGW(audio_output->log, "Repeated audio disconnect; waiting for a route or format change");
+		return;
 	}
+	open_stream(audio_output);
 }
