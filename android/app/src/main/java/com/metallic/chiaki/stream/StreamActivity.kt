@@ -435,7 +435,12 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 	{
 		if(wifiLock != null)
 			return
-		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+		// Only request a Wi-Fi lock on a Wi-Fi route, never on Ethernet.
+		val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+		val capabilities = cm.getNetworkCapabilities(cm.activeNetwork ?: return) ?: return
+		if(!capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))
+			return
+		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager ?: return
 		@Suppress("DEPRECATION")
 		val mode = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
 		wifiLock = wifiManager.createWifiLock(mode, "Chiaki:stream").also {

@@ -36,7 +36,25 @@
         <item name="colorPrimaryDark">@color/md_surface_container_low</item>
         <item name="android:statusBarColor">@color/md_background</item>
         <item name="android:navigationBarColor">@color/md_background</item>
-        <item name="android:windowActivityTransitions">true</item>
+        <item name="android:windowActivityTransitions">false</item>
+        <item name="android:windowBackground">@color/tv_background</item>
+        <item name="colorControlHighlight">#66FF963E</item>
+        <item name="alertDialogTheme">@style/TvCompatDialog</item>
+        <item name="materialAlertDialogTheme">@style/TvDialog</item>
+    </style>
+
+    <style name="TvCompatDialog" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="colorAccent">@color/tv_accent</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+        <item name="colorBackgroundFloating">@color/tv_surface</item>
+        <item name="colorControlHighlight">#66FF963E</item>
+    </style>
+    <style name="TvDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorPrimary">@color/tv_accent</item>
+        <item name="colorSurface">@color/tv_surface</item>
+        <item name="colorOnSurface">@color/tv_text_primary</item>
+        <item name="colorControlHighlight">#66FF963E</item>
     </style>
 
     <style name="AppTheme.Toolbar" parent="ThemeOverlay.Material3.Dark.ActionBar" />

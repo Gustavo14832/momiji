@@ -22,15 +22,20 @@ android {
     // Lists the app's languages for Android 13's per-app language setting
     androidResources {
         generateLocaleConfig true
+        // Recovered TV release uses the Portuguese resource set.
+        // Do not filter locales until the full translated resource set is restored.
     }
     compileSdk 36
     ndkVersion '26.1.10909125'
     defaultConfig {
-        applicationId "io.github.yazanj082.momiji"
+        // Keep recovery builds isolated: the exact TV release has not yet been reconstructed.
+        applicationId "io.github.gustavo14832.momiji.tv.recovery"
         minSdk 24
         targetSdk 36
-        versionCode 27
-        versionName "1.1.5"
+        versionCode 30
+        versionName "1.2.2-recovery"
+        // Both production TV architectures; avoid packaging desktop/emulator binaries.
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         externalNativeBuild {
             cmake {
                 // Reproducible builds: no build machine paths in the native code (e.g. from __FILE__),

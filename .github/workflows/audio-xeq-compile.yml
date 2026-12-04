@@ -33,6 +33,14 @@ jobs:
           java-version: '21'
       # The Ubuntu runner already has Android cmdline tools. Avoid the
       # deprecated setup-android action, which requests removed SDK 'tools'.
+      - name: Install host protobuf compiler and Python generator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler python3-protobuf python3-venv
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/momiji-build-python"
+          "$RUNNER_TEMP/momiji-build-python/bin/python" -m pip install 'protobuf==4.25.8'
+          echo "$RUNNER_TEMP/momiji-build-python/bin" >> "$GITHUB_PATH"
+          protoc --version
       - name: Install pinned SDK/NDK/CMake toolchain
         run: |
           # GitHub runner preinstalls Android SDK, but sdkmanager is not on PATH.

@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity()
 		val supportAdapter = SupportFooterAdapter(this::openSupportPage)
 		supportPromptAdapter = SupportPromptAdapter({ answerSupportPrompt(); openSupportPage() }, this::answerSupportPrompt)
 		binding.hostsRecyclerView.adapter = ConcatAdapter(supportPromptAdapter, hostsAdapter, supportAdapter)
+		if(preferences.isTv) binding.hostsRecyclerView.itemAnimator = null
 		layoutManager = GridLayoutManager(this, 1)
 		layoutManager.spanSizeLookup = object: GridLayoutManager.SpanSizeLookup()
 		{

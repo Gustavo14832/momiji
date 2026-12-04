@@ -24,6 +24,7 @@
 
     <application
         android:allowBackup="false"
+        android:appCategory="game"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
@@ -33,6 +34,10 @@
         android:theme="@style/AppTheme"
         android:resizeableActivity="true"
         tools:ignore="GoogleAppIndexingWarning">
+
+        <!-- Match verified Momiji TV 1.2.1's resolution and frame-rate intervention policy. -->
+        <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
+        <meta-data android:name="com.android.graphics.intervention.wm.allowDownscale" android:value="false" />
 
         <!-- Samsung DeX: keep the app alive when switching between phone and DeX -->
         <meta-data android:name="com.samsung.android.keepalive.density" android:value="true" />

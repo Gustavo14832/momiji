@@ -43,6 +43,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 		preferences.rumbleEnabledKey -> preferences.rumbleEnabled
 		preferences.motionEnabledKey -> preferences.motionEnabled
 		preferences.dualSenseEnabledKey -> preferences.dualSenseEnabled
+		preferences.controllerHeadphonesKey -> preferences.controllerHeadphones
+		preferences.externalAudioEffectsKey -> preferences.externalAudioEffects
 		preferences.homeScreenKey -> preferences.homeScreen
 		preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled
 		preferences.debandingEnabledKey -> preferences.debandingEnabled
@@ -61,6 +63,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 			preferences.rumbleEnabledKey -> preferences.rumbleEnabled = value
 			preferences.motionEnabledKey -> preferences.motionEnabled = value
 			preferences.dualSenseEnabledKey -> preferences.dualSenseEnabled = value
+			preferences.controllerHeadphonesKey -> preferences.controllerHeadphones = value
+			preferences.externalAudioEffectsKey -> preferences.externalAudioEffects = value
 			preferences.homeScreenKey -> preferences.homeScreen = value
 			preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled = value
 			preferences.debandingEnabledKey -> preferences.debandingEnabled = value

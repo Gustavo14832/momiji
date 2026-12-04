@@ -96,7 +96,7 @@ class Preferences(context: Context)
 
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)
 	var discoveryEnabled
-		get() = sharedPreferences.getBoolean(discoveryEnabledKey, true)
+		get() = sharedPreferences.getBoolean(discoveryEnabledKey, !isTv)
 		set(value) { sharedPreferences.edit().putBoolean(discoveryEnabledKey, value).apply() }
 
 	val onScreenControlsEnabledKey get() = resources.getString(R.string.preferences_on_screen_controls_enabled_key)
@@ -250,7 +250,7 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putString(qualityKey, value.value).apply() }
 
 	/** For playing away from home, where the network is usually slower. Custom has the same values as at home. */
-	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, false)
+	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, isTv)
 
 	val qualityAwayKey get() = "stream_quality_away"
 	var qualityAway: Quality
