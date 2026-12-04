@@ -343,7 +343,14 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 			addCategory(Intent.CATEGORY_OPENABLE)
 			type = "application/json"
 		}
-		startActivityForResult(intent, PICK_SETTINGS_JSON_REQUEST)
+		try {
+			startActivityForResult(intent, PICK_SETTINGS_JSON_REQUEST)
+		} catch(error: ActivityNotFoundException) {
+			MaterialAlertDialogBuilder(requireContext())
+				.setMessage(R.string.settings_import_picker_unavailable)
+				.setPositiveButton(android.R.string.ok, null)
+				.show()
+		}
 	}
 
 	override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?)
