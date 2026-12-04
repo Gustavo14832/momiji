@@ -695,8 +695,8 @@ void VulkanRenderer::onImageAvailable() {
             ALOGE("Image has no hardware buffer");
             continue;
         }
-        // MediaCodec stamps each image with the frame's presentation time, which is the host's
-        // timestamp for the frame
+        // Momiji currently gives MediaCodec synthetic PTS. Balanced uses display vsync;
+        // these values cannot establish when the PS5 produced the frame.
         ndk_->AImage_getTimestamp(image, &frame->timing.hostPtsNs);
         if (ndk_->AImage_getCropRect(image, &frame->crop) != AMEDIA_OK) {
             frame->crop = {0, 0, 0, 0};
@@ -971,33 +971,28 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     return ok;
 }
 
-std::string VulkanRenderer::cadenceText() {
-    uint64_t pacingSkips, queueDrops;
+VulkanRenderer::CadenceStats VulkanRenderer::cadenceStats() {
+    CadenceStats stats;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        pacingSkips = pacer_.framesSkipped();
-        queueDrops = queueOverflowDrops_;
+        stats.pacingSkips = pacer_.framesSkipped();
+        stats.queueDrops = queueOverflowDrops_;
+        stats.queueDepth = pending_.size();
     }
-    char drops[112];
-    snprintf(drops, sizeof(drops), "Vulkan skips: pacing %" PRIu64 ", queue %" PRIu64, pacingSkips, queueDrops);
-    std::vector<int64_t> samples;
+    stats.supported = hasDisplayTimingExt_;
+    if (!stats.supported) return stats;
+    PresentationIntervals snapshot;
     {
         std::lock_guard<std::mutex> lock(cadenceMutex_);
-        if (!hasDisplayTimingExt_) return std::string(drops) + "\nDisplay timing unavailable";
-        if (presentationIntervals_.size() < 100 || nowNs() - previousPresentation_ > 2000000000LL)
-            return std::string(drops) + "\nWaiting for display timing samples";
-        samples.assign(presentationIntervals_.begin(), presentationIntervals_.end());
+        stats.count = presentationIntervals_.count;
+        if (presentationIntervals_.lastNs > 0) {
+            stats.sampleAgeNs = std::max<int64_t>(0, nowNs() - presentationIntervals_.lastNs);
+        }
+        if (stats.count < 100 || stats.sampleAgeNs > 2'000'000'000LL) return stats;
+        snapshot = presentationIntervals_;
     }
-    std::sort(samples.begin(), samples.end());
-    const size_t count = samples.size();
-    const size_t tail = (count + 99) / 100;
-    double sum = 0;
-    for (size_t i = count - tail; i < count; ++i) sum += samples[i];
-    char line[144];
-    snprintf(line, sizeof(line), "Vulkan display: p95 %.1f ms, p99 %.1f ms, max %.1f ms, 1%% low %.1f fps",
-        samples[(count * 95 + 99) / 100 - 1] / 1e6, samples[(count * 99 + 99) / 100 - 1] / 1e6,
-        samples.back() / 1e6, 1e9 * tail / sum);
-    return std::string(line) + "\n" + drops;
+    stats.intervals = summarizePresentation(snapshot);
+    return stats;
 }
 
 bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_t showVsyncNs, bool ahead,
@@ -1225,25 +1220,18 @@ void VulkanRenderer::collectPresentTimings() {
     if (!hasDisplayTimingExt_ || !swapchain_) {
         return;
     }
-    uint32_t count = 0;
-    if (vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, nullptr) != VK_SUCCESS || count == 0) {
-        return;
-    }
-    std::vector<VkPastPresentationTimingGOOGLE> timings(count);
-    if (vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, timings.data()) < 0) {
-        return;
-    }
+    // Read one bounded batch per poll, including partial VK_INCOMPLETE results.
+    // The driver returns each reported present once; the next poll consumes any remainder.
+    std::array<VkPastPresentationTimingGOOGLE, 32> timings;
+    uint32_t count = static_cast<uint32_t>(timings.size());
+    VkResult result = vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, timings.data());
+    if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || count == 0) return;
     for (uint32_t i = 0; i < count; i++) {
         const VkPastPresentationTimingGOOGLE& t = timings[i];
 
         {
             std::lock_guard<std::mutex> lock(cadenceMutex_);
-            const auto actual = static_cast<int64_t>(t.actualPresentTime);
-            if (actual > previousPresentation_) {
-                if (previousPresentation_) presentationIntervals_.push_back(actual - previousPresentation_);
-                if (presentationIntervals_.size() > 600) presentationIntervals_.pop_front();
-                previousPresentation_ = actual;
-            }
+            presentationIntervals_.presented(static_cast<int64_t>(t.actualPresentTime));
         }
         // Reports come in present order, so earlier presents still without one never reached
         // the screen: the compositor dropped them
@@ -1561,6 +1549,12 @@ void VulkanRenderer::destroySwapchain() {
     swapchainViews_.clear();
     renderDone_.clear();
     if (swapchain_) {
+        // The next swapchain starts a new series of presentation reports.
+        {
+            std::lock_guard<std::mutex> lock(cadenceMutex_);
+            presentationIntervals_ = {};
+        }
+        pendingPresents_.clear();
         vk_.vkDestroySwapchainKHR(device_, swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
     }

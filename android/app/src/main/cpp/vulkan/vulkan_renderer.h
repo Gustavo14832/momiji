@@ -17,6 +17,7 @@
 #include "ndk_api.h"
 #include "pacer_trace.h"
 #include "present_scheduler.h"
+#include "presentation_intervals.h"
 #include "vk_api.h"
 
 namespace vkr {
@@ -87,7 +88,14 @@ public:
     // separated by a newline. Either part may be empty.
     std::string rendererText();
     std::string pacingText();
-    std::string cadenceText();
+    struct CadenceStats {
+        int64_t sampleAgeNs = -1; // Negative while waiting for the first timestamp.
+        bool supported = false;
+        size_t count = 0, queueDepth = 0;
+        uint64_t pacingSkips = 0, queueDrops = 0;
+        PresentationSummary intervals;
+    };
+    CadenceStats cadenceStats();
     bool needsFallback() const { return drawFailures_.load() >= 4; }
 
 private:
@@ -152,8 +160,7 @@ private:
     // measured from (the pacer applies the present guard there)
     std::atomic<unsigned> drawFailures_{0};
     std::mutex cadenceMutex_;
-    int64_t previousPresentation_ = 0;
-    std::deque<int64_t> presentationIntervals_;
+    PresentationIntervals presentationIntervals_;
     bool drawFrame(const FramePtr& frame, uint64_t presentId, int64_t showVsyncNs, bool ahead, int64_t commitNs);
     bool renderFrame(const FramePtr& frame, uint64_t presentId = 0, int64_t showVsyncNs = 0, bool ahead = false,
                      int64_t commitNs = 0);
