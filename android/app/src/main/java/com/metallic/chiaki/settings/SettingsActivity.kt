@@ -44,12 +44,12 @@ class SettingsActivity: AppCompatActivity(), PreferenceFragmentCompat.OnPreferen
 		binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
 
 		val rootFragment: TitleFragment = if(intent.getStringExtra(EXTRA_SCREEN) == SCREEN_INTERNET_PLAY) SettingsInternetPlayFragment() else SettingsFragment()
-		replaceFragment(rootFragment as Fragment, false)
+		if(savedInstanceState == null) replaceFragment(rootFragment as Fragment, false)
 		supportFragmentManager.addOnBackStackChangedListener {
 			val titleFragment = supportFragmentManager.findFragmentById(R.id.settingsFragment) as? TitleFragment ?: return@addOnBackStackChangedListener
 			binding.titleTextView.text = titleFragment.getTitle(resources)
 		}
-		binding.titleTextView.text = rootFragment.getTitle(resources)
+		binding.titleTextView.text = (supportFragmentManager.findFragmentById(R.id.settingsFragment) as? TitleFragment ?: rootFragment).getTitle(resources)
 	}
 
 	override fun onPreferenceStartFragment(caller: PreferenceFragmentCompat, pref: Preference) = when(pref.fragment)
@@ -76,7 +76,6 @@ class SettingsActivity: AppCompatActivity(), PreferenceFragmentCompat.OnPreferen
 	private fun replaceFragment(fragment: Fragment, addToBackStack: Boolean)
 	{
 		supportFragmentManager.beginTransaction()
-			.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)
 			.replace(R.id.settingsFragment, fragment)
 			.also {
 				if(addToBackStack)

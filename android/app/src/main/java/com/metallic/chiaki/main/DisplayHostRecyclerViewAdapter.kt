@@ -106,12 +106,13 @@ class DisplayHostRecyclerViewAdapter(
 			}
 			it.primaryActionButton.setText(actionText)
 			it.primaryActionButton.setIconResource(actionIcon)
+			it.root.contentDescription = context.getString(R.string.tv_console_accessibility, name, it.hostTextView.text, it.statusTextView.text, it.primaryActionButton.text)
 			it.root.setOnClickListener { clickCallback(host) }
 
 			// PSN wakes a console up by itself, and its registration has its own card at home
 			val registered = host.isRegistered && host !is PsnDisplayHost
 			val canEditDelete = host is ManualDisplayHost
-			if(registered || canEditDelete)
+			if(registered || canEditDelete || host is PsnDisplayHost)
 			{
 				val showMenu = { _: View ->
 					val menu = PopupMenu(context, it.menuButton)
@@ -122,7 +123,7 @@ class DisplayHostRecyclerViewAdapter(
 					menu.menu.findItem(R.id.action_register_again).isVisible = registered
 					menu.menu.findItem(R.id.action_remove_registration).isVisible = registered
 					menu.menu.findItem(R.id.action_add_to_home_screen).isVisible = registered && addToHomeScreenCallback != null
-					menu.menu.findItem(R.id.action_stream_quality).isVisible = registered
+					menu.menu.findItem(R.id.action_stream_quality).isVisible = registered || host is PsnDisplayHost
 					menu.menu.findItem(R.id.action_rename).isVisible = registered
 					menu.menu.findItem(R.id.action_edit).isVisible = canEditDelete
 					menu.menu.findItem(R.id.action_delete).isVisible = canEditDelete

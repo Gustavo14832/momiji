@@ -88,6 +88,10 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	private var psnRefreshedAtMs: Long? = null
 	private var psnSelectionRevision: Long? = null
 	private var psnRequestGeneration = 0L
+	private val _psnLoading = MutableLiveData(false)
+	val psnLoading: LiveData<Boolean> get() = _psnLoading
+	private val _psnListFailed = MutableLiveData(false)
+	val psnListFailed: LiveData<Boolean> get() = _psnListFailed
 
 	private val _psnSignInExpired = MutableLiveData(false)
 	/** PSN wants a new sign-in for playing away from home */
@@ -232,7 +236,7 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	 * Lists the consoles of the PSN account again, unless that was just done.
 	 * Listing them also shows whether Remote Play is on for each.
 	 */
-	fun refreshPsnConsoles()
+	fun refreshPsnConsoles(force: Boolean = false)
 	{
 		val revision = psnAccount.selectionRevision
 		if(psnSelectionRevision != revision)
@@ -242,6 +246,8 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			psnRefresh = null
 			psnRefreshedAtMs = null
 			psnSelectionRevision = revision
+			_psnLoading.value = false
+			_psnListFailed.value = false
 			psnDevices.onNext(Optional.empty())
 			_psnSignInExpired.value = false
 		}
@@ -251,15 +257,19 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			psnRefresh?.dispose()
 			psnRefresh = null
 			psnRefreshedAtMs = null
+			_psnLoading.value = false
+			_psnListFailed.value = false
 			psnDevices.onNext(Optional.empty())
 			return
 		}
 		if(psnRefresh?.isDisposed == false)
 			return
 		val refreshedAt = psnRefreshedAtMs
-		if(refreshedAt != null && SystemClock.elapsedRealtime() - refreshedAt < PSN_REFRESH_INTERVAL_MS)
+		if(!force && refreshedAt != null && SystemClock.elapsedRealtime() - refreshedAt < PSN_REFRESH_INTERVAL_MS)
 			return
 		val generation = ++psnRequestGeneration
+		_psnLoading.value = true
+		_psnListFailed.value = false
 		fun current() = generation == psnRequestGeneration && revision == psnAccount.selectionRevision
 		psnRefresh = Single.fromCallable { HolepunchDevice.list(psnAccount.accessToken(revision), true) }
 			.retry(PSN_LIST_RETRIES) {
@@ -270,11 +280,14 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			.observeOn(AndroidSchedulers.mainThread())
 			.subscribe({ devices ->
 				if(current()) {
+					_psnLoading.value = false
 					psnRefreshedAtMs = SystemClock.elapsedRealtime()
 					psnDevices.onNext(Optional.of(devices))
 				}
 			}, { error ->
 				if(current()) {
+					_psnLoading.value = false
+					_psnListFailed.value = true
 					Log.e(TAG, "Listing the consoles on PSN failed", error)
 					if(error is PsnAuth.SignInRejectedException) {
 						psnDevices.onNext(Optional.empty())
