@@ -82,6 +82,10 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 		return;
 	}
 
+	if(!packet->is_haptics)
+		__atomic_fetch_add(&audio_receiver->session->stream_connection.audio_bytes_received,
+			packet->data_size, __ATOMIC_RELAXED);
+
 	if(packet->frame_index > (1 << 15))
 		audio_receiver->frame_index_startup = false;
 
@@ -127,7 +131,11 @@ static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, Chi
 	if(is_haptics && audio_receiver->session->haptics_sink.frame_cb)
 		audio_receiver->session->haptics_sink.frame_cb(buf, buf_size, audio_receiver->session->haptics_sink.user);
 	else if(!is_haptics && audio_receiver->session->audio_sink.frame_cb)
+	{
+		__atomic_fetch_add(&audio_receiver->session->stream_connection.audio_bytes_delivered,
+			buf_size, __ATOMIC_RELAXED);
 		audio_receiver->session->audio_sink.frame_cb(buf, buf_size, audio_receiver->session->audio_sink.user);
+	}
 
 beach:
 	chiaki_mutex_unlock(&audio_receiver->mutex);

@@ -187,6 +187,7 @@ typedef struct android_chiaki_session_t
 	// Packet counts at the last sessionGetStats(), for the loss since then
 	uint64_t stats_received, stats_lost;
 	uint64_t stats_video_bytes, stats_video_us;
+	uint64_t stats_audio_received, stats_audio_delivered;
 } AndroidChiakiSession;
 
 /**
@@ -791,10 +792,22 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 	jfloat bitrate = 0.0f;
 	if(session->stats_video_us && now > session->stats_video_us && bytes >= session->stats_video_bytes)
 		bitrate = (jfloat)((double)(bytes - session->stats_video_bytes) * 8.0 / (now - session->stats_video_us));
+	uint64_t audio_received = __atomic_load_n(&connection->audio_bytes_received, __ATOMIC_RELAXED);
+	uint64_t audio_delivered = __atomic_load_n(&connection->audio_bytes_delivered, __ATOMIC_RELAXED);
+	jfloat audio_rx_kbps = -1, audio_delivered_kbps = -1;
+	if(session->stats_video_us && now > session->stats_video_us &&
+			audio_received >= session->stats_audio_received && audio_delivered >= session->stats_audio_delivered)
+	{
+		double scale = 8000.0 / (now - session->stats_video_us);
+		audio_rx_kbps = (jfloat)((audio_received - session->stats_audio_received) * scale);
+		audio_delivered_kbps = (jfloat)((audio_delivered - session->stats_audio_delivered) * scale);
+	}
+	session->stats_audio_received = audio_received;
+	session->stats_audio_delivered = audio_delivered;
 	session->stats_video_us = now;
 	session->stats_video_bytes = bytes;
 	uint64_t measured_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
-	jfloat stats[14] = {
+	jfloat stats[] = {
 		bitrate,
 		received_new + lost_new > 0 ? (jfloat)lost_new / (jfloat)(received_new + lost_new) : 0.0f,
 		measured_at ? (jfloat)(session->session.rtt_us / 1000.0) : -1.0f,
@@ -808,9 +821,10 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 		(jfloat)__atomic_load_n(&connection->video_fec_recovered, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_fec_failed, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_ref_substituted, __ATOMIC_RELAXED),
-		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED)
+		(jfloat)__atomic_load_n(&connection->video_decoder_rejected, __ATOMIC_RELAXED),
+		audio_rx_kbps, audio_delivered_kbps
 	};
-	E->SetFloatArrayRegion(env, stats_array, 0, 14, stats);
+	E->SetFloatArrayRegion(env, stats_array, 0, sizeof(stats)/sizeof(stats[0]), stats);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionGetDecoderTiming)(JNIEnv *env, jobject obj, jlong ptr, jlongArray values)

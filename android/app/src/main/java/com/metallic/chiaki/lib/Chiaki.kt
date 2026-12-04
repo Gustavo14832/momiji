@@ -500,6 +500,8 @@ data class StreamStats(
 	val fecFailed: Long,
 	val referenceSubstituted: Long,
 	val decoderRejected: Long,
+	val audioReceivedKbps: Float,
+	val audioDeliveredKbps: Float,
 	val decoderTiming: DecoderTiming
 )
 
@@ -650,11 +652,11 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 
 	fun getStats(): StreamStats?
 	{
-		val stats = FloatArray(14)
+		val stats = FloatArray(16)
 		val timing = LongArray(7)
 		withNative { ChiakiNative.sessionGetStats(it, stats); ChiakiNative.sessionGetDecoderTiming(it, timing) } ?: return null
 		return StreamStats(stats[0], stats[1], stats[2], stats[3].toLong(), stats[4], stats[5], stats[6], stats[7],
-			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong(), DecoderTiming(timing[0], timing[1], timing[2], timing[3], timing[4], timing[5], timing[6]))
+			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong(), stats[14], stats[15], DecoderTiming(timing[0], timing[1], timing[2], timing[3], timing[4], timing[5], timing[6]))
 	}
 
 	/**

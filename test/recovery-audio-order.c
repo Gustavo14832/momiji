@@ -44,12 +44,14 @@ static bool run_case(const Case *test)
 	if(chiaki_audio_receiver_init(&receiver, &session, NULL) != CHIAKI_ERR_SUCCESS)
 		return false;
 	receiver.frame_index_prev = test->previous;
+	size_t expected_received = 0;
 	for(size_t i = 0; i < sizeof(test->packets) / sizeof(test->packets[0]); ++i)
 	{
 		const Packet *source = &test->packets[i];
 		if(!source->wire)
 			break;
 		size_t count = strlen(source->wire);
+		if(!test->haptics) expected_received += count;
 		uint8_t redundant = (uint8_t)(count - source->sources);
 		ChiakiTakionAVPacket packet = {
 			.codec = 5, .is_haptics = test->haptics, .frame_index = source->frame,
@@ -62,7 +64,9 @@ static bool run_case(const Case *test)
 	chiaki_audio_receiver_fini(&receiver);
 	const char *expected_audio = test->haptics ? "" : test->expected;
 	const char *expected_haptics = test->haptics ? test->expected : "";
-	return !audio.invalid && !haptics.invalid &&
+	return session.stream_connection.audio_bytes_received == expected_received &&
+		session.stream_connection.audio_bytes_delivered == strlen(expected_audio) &&
+		!audio.invalid && !haptics.invalid &&
 		strcmp(audio.frames, expected_audio) == 0 && strcmp(haptics.frames, expected_haptics) == 0;
 }
 

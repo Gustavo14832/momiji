@@ -26,5 +26,7 @@ san=${TV_SANITIZERS--fsanitize=address,undefined}
 "$build/pcm-queue"
 "$cxx" -std=c++17 $san -I"$cpp" test/recovery-audio-reconnect.cpp -o "$build/audio-reconnect"
 "$build/audio-reconnect"
+"$cc" -std=gnu11 $san -Ilib/include test/tv-launchspec.c lib/src/launchspec.c lib/src/base64.c -o "$build/launchspec"
+"$build/launchspec"
 python3 test/tv-resources.py
 python3 test/tv-session-probe.py

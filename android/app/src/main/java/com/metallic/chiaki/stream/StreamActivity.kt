@@ -671,6 +671,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 				format(R.string.stream_stats_decoder_output, timing.averageUs / 1000.0, timing.p95Us / 1000.0,
 					timing.p99Us / 1000.0, timing.count, timing.sampleAgeUs / 1_000_000.0)
 			else getString(R.string.stream_stats_decoder_no_samples) },
+			if(stats.audioReceivedKbps >= 0) format(R.string.stream_stats_opus_payload,
+				stats.audioReceivedKbps, stats.audioDeliveredKbps) else null,
 			format(R.string.stream_stats_timing, stats.frameGapMsMax, stats.audioBufferMs),
 			thermalStatus()?.let { format(R.string.stream_stats_thermal, thermalStatusText(it)) }
 		).joinToString("\n")

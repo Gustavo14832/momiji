@@ -1,3 +1,4 @@
 <resources>
-    <string name="stream_stats_shader_draws">Shader draws: %.1f fps</string>
+    <string name="stream_stats_shader_draws">Renderizações do shader: %1$.1f fps</string>
+    <string name="stream_stats_opus_payload">Opus recebido (com redundância): %1$.0f kbit/s · entregue ao decoder: %2$.0f kbit/s</string>
 </resources>
