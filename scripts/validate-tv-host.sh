@@ -27,3 +27,4 @@ san=${TV_SANITIZERS--fsanitize=address,undefined}
 "$cxx" -std=c++17 $san -I"$cpp" test/recovery-audio-reconnect.cpp -o "$build/audio-reconnect"
 "$build/audio-reconnect"
 python3 test/tv-resources.py
+python3 test/tv-session-probe.py
