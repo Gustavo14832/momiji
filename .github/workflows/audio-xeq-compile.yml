@@ -16,20 +16,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run timing, presentation, network, audio and TV resource contracts
+        env:
+          CC: clang
+          CXX: clang++
+        run: scripts/validate-tv-host.sh
+      - name: Prepare Chiaki host dependencies
+        run: |
+          git submodule update --init --depth 1 test/munit third-party/gf-complete third-party/jerasure third-party/nanopb third-party/mbedtls third-party/curl
+          sudo apt-get update
+          sudo apt-get install -y libjson-c-dev libminiupnpc-dev protobuf-compiler python3-venv
+          python3 -m venv "$RUNNER_TEMP/proto-venv"
+          "$RUNNER_TEMP/proto-venv/bin/pip" install 'protobuf==4.25.8'
+      - name: Build and run the Chiaki and PSN queue suites
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/chiaki" -G Ninja \
+            -DCHIAKI_ENABLE_ANDROID=OFF -DCHIAKI_ENABLE_TESTS=ON -DCHIAKI_ENABLE_RUDP=ON \
+            -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF -DCHIAKI_LIB_ENABLE_OPUS=OFF \
+            -DCHIAKI_LIB_ENABLE_MBEDTLS=ON -DCHIAKI_LIB_MBEDTLS_EXTERNAL_PROJECT=ON \
+            -DFETCHCONTENT_SOURCE_DIR_MBEDTLS="$PWD/third-party/mbedtls" \
+            -DPYTHON_EXECUTABLE="$RUNNER_TEMP/proto-venv/bin/python"
+          cmake --build "$RUNNER_TEMP/chiaki" --target chiaki-unit psn-notifications --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/chiaki" --output-on-failure -V -R '^(unit|psn-notifications)$'
+      - name: Exercise JVM account and cookie lifecycle contracts
+        run: test/psn-host/run.sh
+
   android-native-and-kotlin:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Validate decoder timing math (host)
-        run: |
-          cc -std=c11 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp test/recovery-timing.c -o "$RUNNER_TEMP/test-recovery-timing"
-          "$RUNNER_TEMP/test-recovery-timing"
-      - name: Validate Vulkan frame pacing (host simulation)
-        run: |
-          VULKAN_SRC=android/app/src/main/cpp/vulkan
-          g++ -std=c++17 -O2 -I"$VULKAN_SRC" "$VULKAN_SRC/frame_pacer.cpp" "$VULKAN_SRC/tests/frame_pacer_test.cpp" -o "$RUNNER_TEMP/test-frame-pacer"
-          "$RUNNER_TEMP/test-frame-pacer"
       - name: Initialize Android native dependencies
         run: |
           git submodule update --init --depth 1 \
@@ -100,13 +121,7 @@ jobs:
           test "${#apks[@]}" -eq 1
           apk="${apks[0]}"
           "$tools/aapt" dump badging "$apk" | tee android/app/build/reports/recovery/release-badging.txt
-          grep -F "package: name='io.github.gustavo14832.momiji.tv.recovery' versionCode='30'" android/app/build/reports/recovery/release-badging.txt
-          ! grep -q '^application-debuggable' android/app/build/reports/recovery/release-badging.txt
-          unzip -Z1 "$apk" > android/app/build/reports/recovery/release-entries.txt
-          for abi in arm64-v8a armeabi-v7a; do
-            grep -Fx "lib/$abi/libchiaki-jni.so" android/app/build/reports/recovery/release-entries.txt
-            grep -Fx "lib/$abi/libtwilight-vulkan.so" android/app/build/reports/recovery/release-entries.txt
-          done
+          python3 scripts/verify-tv-update.py recovery "$apk" --tools "$tools" | tee android/app/build/reports/recovery/release-verification.json
           sha256sum "$apk" | tee android/app/build/reports/recovery/release-sha256.txt
       - name: Preserve build logs and isolated candidates
         if: always()
