@@ -270,8 +270,6 @@ static void *regist_thread_func(void *user)
 		goto fail;
 	}
 
-	CHIAKI_LOGV(regist->log, "Regist formatted request header:");
-	chiaki_log_hexdump(regist->log, CHIAKI_LOG_VERBOSE, (uint8_t *)request_header, request_header_size);
 
 	chiaki_socket_t sock = CHIAKI_INVALID_SOCKET;
 	uint16_t remote_counter = 0;
@@ -487,7 +485,6 @@ static ChiakiErrorCode regist_search(ChiakiRegist *regist, struct addrinfo *addr
 		}
 
 		CHIAKI_LOGV(regist->log, "Regist received packet: %zd >= %zu", n, res_size);
-		chiaki_log_hexdump(regist->log, CHIAKI_LOG_VERBOSE, buf, n);
 
 		if(n >= res_size && !memcmp(buf, res, res_size))
 		{
@@ -665,8 +662,6 @@ static ChiakiErrorCode regist_recv_response(ChiakiRegist *regist, ChiakiRegister
 			chiaki_rudp_message_pointers_free(&message);
 	}
 
-	CHIAKI_LOGV(regist->log, "Regist response HTTP header:");
-	chiaki_log_hexdump(regist->log, CHIAKI_LOG_VERBOSE, buf, header_size);
 
 	ChiakiHttpResponse http_response;
 	err = chiaki_http_response_parse(&http_response, (char *)buf, header_size);
@@ -751,8 +746,6 @@ static ChiakiErrorCode regist_recv_response(ChiakiRegist *regist, ChiakiRegister
 	size_t payload_size = buf_filled_size - header_size;
 	chiaki_rpcrypt_decrypt(rpcrypt, 0, payload, payload, payload_size);
 
-	CHIAKI_LOGI(regist->log, "Regist response payload (decrypted):");
-	chiaki_log_hexdump(regist->log, CHIAKI_LOG_VERBOSE, payload, payload_size);
 
 	err = regist_parse_response_payload(regist, host, (char *)payload, payload_size);
 	if(err != CHIAKI_ERR_SUCCESS)
