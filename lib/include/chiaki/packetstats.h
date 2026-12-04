@@ -19,9 +19,12 @@ typedef struct chiaki_packet_stats_t
 	uint64_t gen_lost;
 
 	// For sequential packets, i.e. where packets are identified by a sequence number
-	ChiakiSeqNum16 seq_min; // sequence number that was max at the last reset
-	ChiakiSeqNum16 seq_max; // currently maximal sequence number
-	uint64_t seq_received; // total received packets since the last reset
+	ChiakiSeqNum16 seq_min; // sequence immediately before this measurement window
+	ChiakiSeqNum16 seq_max;
+	uint64_t seq_received; // distinct received packets in this window
+	uint64_t seq_expected;
+	bool seq_initialized;
+	uint8_t seq_seen[65536 / 8];
 } ChiakiPacketStats;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats);

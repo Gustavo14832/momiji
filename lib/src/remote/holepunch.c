@@ -1049,14 +1049,14 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_create(Session* session)
             {
                 CHIAKI_LOGE(session->log, "chiaki_holepunch_session_create: could not extra PSN online id string.");
                 err = CHIAKI_ERR_UNKNOWN;
-                return err;
+                break;
             }
             session->online_id = malloc((strlen(online_id) + 1) * sizeof(char));
             if(!session->online_id)
             {
                 CHIAKI_LOGE(session->log, "chiaki_holepunch_session_create: could not allocate space for PSN online id string.");
                 err = CHIAKI_ERR_MEMORY;
-                return err;
+                break;
             }
             strcpy(session->online_id, online_id);
         }
@@ -1069,7 +1069,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_create(Session* session)
         {
             CHIAKI_LOGE(session->log, "chiaki_holepunch_session_create: Got unexpected notification of type %d", notif->type);
             err = CHIAKI_ERR_UNKNOWN;
-            return err;
+            break;
         }
         chiaki_mutex_lock(&session->stop_mutex);
         if(session->main_should_stop)
@@ -1078,6 +1078,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_create(Session* session)
             chiaki_mutex_unlock(&session->stop_mutex);
             CHIAKI_LOGI(session->log, "chiaki_holepunch_session_create: canceled");
             err = CHIAKI_ERR_CANCELED;
+            chiaki_mutex_unlock(&session->state_mutex);
+            clear_notification(session, notif);
             return err;
         }
         chiaki_mutex_unlock(&session->stop_mutex);
@@ -1085,6 +1087,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_create(Session* session)
         log_session_state(session);
         finished = (session->state & SESSION_STATE_CREATED) &&
                         (session->state & SESSION_STATE_CLIENT_JOINED);
+        chiaki_mutex_unlock(&session->state_mutex);
+        clear_notification(session, notif);
+        notif = NULL;
+    }
+    if(notif)
+    {
         chiaki_mutex_unlock(&session->state_mutex);
         clear_notification(session, notif);
     }
@@ -1196,7 +1204,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
             }
 
             uint8_t duid_bytes[32];
-            ChiakiErrorCode err = hex_to_bytes(member_duid, duid_bytes, sizeof(duid_bytes));
+            err = hex_to_bytes(member_duid, duid_bytes, sizeof(duid_bytes));
             if(err != CHIAKI_ERR_SUCCESS)
             {
                 CHIAKI_LOGE(session->log, "chiaki_holepunch_session_start: Could not convert member duid to bytes");
@@ -1248,6 +1256,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
             break;
         }
         clear_notification(session, notif);
+        notif = NULL;
         chiaki_mutex_lock(&session->stop_mutex);
         if(session->main_should_stop)
         {
@@ -1255,6 +1264,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
             chiaki_mutex_unlock(&session->stop_mutex);
             CHIAKI_LOGI(session->log, "chiaki_holepunch_session_start: canceled");
             err = CHIAKI_ERR_CANCELED;
+            chiaki_mutex_unlock(&session->state_mutex);
             return err;
         }
         chiaki_mutex_unlock(&session->stop_mutex);
@@ -1264,7 +1274,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
         log_session_state(session);
         chiaki_mutex_unlock(&session->state_mutex);
     }
-    chiaki_mutex_unlock(&session->state_mutex);
+    if(notif)
+    {
+        chiaki_mutex_unlock(&session->state_mutex);
+        clear_notification(session, notif);
+    }
     return err;
 }
 
@@ -1590,7 +1604,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
     const int our_offer_req_id = session->local_req_id;
     session->local_req_id++;
     session->our_offer_msg->req_id = our_offer_req_id;
-    send_offer(session);
+    err = send_offer(session);
+    if(err != CHIAKI_ERR_SUCCESS)
+        goto cleanup;
 
     // Wait for ACK of OFFER, ignore other OFFERs, simply ACK them
     err = wait_for_session_message_ack(
@@ -1771,7 +1787,13 @@ offer_cleanup:
 
 CHIAKI_EXPORT void chiaki_holepunch_session_fini(Session* session)
 {
-    if(session->ws_open)
+    // A successfully created server-side session must be removed even when its
+    // websocket closed before local cleanup. Only confirmation requires WS.
+    chiaki_mutex_lock(&session->state_mutex);
+    bool wait_for_delete = session->ws_open && !session->ws_thread_exited;
+    bool already_deleted = (session->state & SESSION_STATE_DELETED) != 0;
+    chiaki_mutex_unlock(&session->state_mutex);
+    if(session->session_id[0] && !already_deleted)
     {
         ChiakiErrorCode err = deleteSession(session);
         if(err != CHIAKI_ERR_SUCCESS)
@@ -1779,7 +1801,7 @@ CHIAKI_EXPORT void chiaki_holepunch_session_fini(Session* session)
         bool finished = false;
         Notification *notif = NULL;
         int notif_query = NOTIFICATION_TYPE_MEMBER_DELETED | NOTIFICATION_TYPE_SESSION_DELETED;
-        while (!finished)
+        while (wait_for_delete && err == CHIAKI_ERR_SUCCESS && !finished)
         {
             err = wait_for_notification(session, &notif, notif_query, SESSION_DELETION_TIMEOUT_SEC * 1000);
             if (err == CHIAKI_ERR_TIMEOUT)
@@ -2163,7 +2185,9 @@ static void* websocket_thread_func(void *user) {
         }
         goto cleanup;
     }
+    chiaki_mutex_lock(&session->state_mutex);
     session->ws_open = true;
+    chiaki_mutex_unlock(&session->state_mutex);
     CHIAKI_LOGV(session->log, "websocket_thread_func: Connected to push notification WebSocket %s", ws_url);
     ChiakiErrorCode err = chiaki_mutex_lock(&session->state_mutex);
     assert(err == CHIAKI_ERR_SUCCESS);
@@ -2345,10 +2369,11 @@ static void* websocket_thread_func(void *user) {
             }
             ChiakiErrorCode mutex_err = chiaki_mutex_lock(&session->notif_mutex);
             assert(mutex_err == CHIAKI_ERR_SUCCESS);
+            bool deleted = notif->type == NOTIFICATION_TYPE_SESSION_DELETED;
             enqueueNq(session->ws_notification_queue, notif);
             chiaki_cond_signal(&session->notif_cond);
             chiaki_mutex_unlock(&session->notif_mutex);
-            if (notif->type == NOTIFICATION_TYPE_SESSION_DELETED)
+            if (deleted)
             {
                 CHIAKI_LOGI(session->log, "websocket_thread_func: Holepunch session was deleted on PSN server, exiting....");
                 goto cleanup_json;
@@ -2361,8 +2386,8 @@ cleanup_json:
     free(buf);
 cleanup:
     curl_easy_cleanup(curl);
-    session->ws_open = false;
     chiaki_mutex_lock(&session->state_mutex);
+    session->ws_open = false;
     session->ws_thread_exited = true;
     chiaki_mutex_unlock(&session->state_mutex);
     chiaki_cond_signal(&session->state_cond);
