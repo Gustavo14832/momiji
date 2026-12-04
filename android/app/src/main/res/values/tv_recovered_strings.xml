@@ -46,4 +46,21 @@
     <string name="tv_system_unavailable">Não foi possível abrir as configurações do Android.</string>
     <string name="tv_console_accessibility">%1$s. %2$s. %3$s. %4$s. Pressione para selecionar; mantenha pressionado para abrir as opções.</string>
     <string name="tv_close">Fechar</string>
+    <string name="tv_console_options">Opções de %1$s</string>
+    <string name="tv_console_name_fallback">PlayStation</string>
+    <string name="tv_console_away">%1$s · pela internet</string>
+    <string name="tv_console_address">%1$s · %2$s</string>
+    <string name="tv_console_local">%1$s · rede local</string>
+    <string name="tv_console_unregistered">Cadastro necessário</string>
+    <string name="tv_console_playing">Em execução: %1$s</string>
+    <string name="tv_console_remote_detail">Conexão pela sua conta PSN</string>
+    <string name="tv_console_local_detail">Conexão direta ao console</string>
+    <string name="tv_console_ready">Pronto para jogar</string>
+    <string name="tv_console_standby">Em repouso</string>
+    <string name="tv_console_psn">Longe de casa</string>
+    <string name="tv_console_manual">Endereço manual</string>
+    <string name="tv_console_found">Na rede local</string>
+    <string name="tv_play">Jogar agora</string>
+    <string name="tv_register">Cadastrar console</string>
+    <string name="tv_wake_play">Ligar e jogar</string>
 </resources>

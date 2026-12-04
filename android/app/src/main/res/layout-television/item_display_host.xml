@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:orientation="vertical"
+    android:id="@+id/card"
+    android:background="@drawable/tv_card_background"
+    android:padding="16dp"
+    android:focusable="true"
+    android:clickable="true"
+    android:descendantFocusability="beforeDescendants"
+    android:layout_width="match_parent"
+    android:layout_height="288dp"
+    android:layout_margin="6dp"
+    tools:viewBindingType="android.view.ViewGroup">
+    <FrameLayout
+        android:id="@+id/artLayout"
+        android:background="@drawable/tv_card_art"
+        android:layout_width="match_parent"
+        android:layout_height="104dp">
+        <androidx.appcompat.widget.AppCompatImageView
+            android:layout_gravity="bottom|center_horizontal"
+            android:id="@+id/stateIndicatorImageView"
+            android:layout_width="match_parent"
+            android:layout_height="58dp"
+            android:layout_marginLeft="20dp"
+            android:layout_marginRight="20dp"
+            android:layout_marginHorizontal="20dp"
+            android:layout_marginBottom="9dp"
+            android:scaleType="fitCenter"
+            android:importantForAccessibility="no"
+            tools:viewBindingType="android.widget.ImageView" />
+        <TextView
+            android:textSize="11sp"
+            android:textColor="@color/tv_text_secondary"
+            android:layout_gravity="top|start"
+            android:id="@+id/statusTextView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_margin="10dp"
+            android:drawablePadding="6dp"
+            android:importantForAccessibility="no"
+            app:drawableStartCompat="@drawable/status_dot" />
+    </FrameLayout>
+    <TextView
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:textColor="@color/tv_text_primary"
+        android:ellipsize="end"
+        android:id="@+id/nameTextView"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:maxLines="1"
+        android:importantForAccessibility="no" />
+    <TextView
+        android:textSize="13sp"
+        android:textColor="@color/tv_text_secondary"
+        android:ellipsize="end"
+        android:id="@+id/hostTextView"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:maxLines="1"
+        android:importantForAccessibility="no" />
+    <TextView
+        android:textSize="11sp"
+        android:textColor="@color/tv_text_muted"
+        android:ellipsize="end"
+        android:id="@+id/bottomInfoTextView"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:maxLines="1"
+        android:importantForAccessibility="no" />
+    <Space
+        android:layout_width="1dp"
+        android:layout_height="0dp"
+        android:layout_weight="1.0" />
+    <LinearLayout
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="48dp">
+        <androidx.appcompat.widget.AppCompatTextView
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:textColor="@color/tv_accent"
+            android:gravity="center_vertical"
+            android:id="@+id/primaryActionButton"
+            android:focusable="false"
+            android:clickable="false"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:drawablePadding="8dp"
+            android:layout_weight="1.0"
+            android:importantForAccessibility="no"
+            android:layout_marginEnd="8dp"
+            app:drawableStartCompat="@drawable/ic_play"
+            app:drawableTint="@color/tv_accent"
+            tools:viewBindingType="android.widget.TextView" />
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/menuButton"
+            android:background="@drawable/tv_button_background"
+            android:padding="12dp"
+            android:focusable="true"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:src="@drawable/ic_more_vert"
+            app:tint="@color/tv_text_primary"
+            tools:viewBindingType="android.view.View" />
+    </LinearLayout>
+</LinearLayout>
