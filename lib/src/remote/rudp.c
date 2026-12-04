@@ -61,6 +61,8 @@ CHIAKI_EXPORT RudpInstance *chiaki_rudp_init(chiaki_socket_t *sock, ChiakiLog *l
         CHIAKI_LOGE(rudp->log, "Rudp failed initializing, failed creating send buffer");
         goto cleanup_stop_pipe;
     }
+    // Successful initialization transfers the control socket to RUDP.
+    *sock = CHIAKI_INVALID_SOCKET;
     return rudp;
 
 cleanup_stop_pipe:

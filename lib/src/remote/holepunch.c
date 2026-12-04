@@ -1529,6 +1529,8 @@ cleanup:
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* session, ChiakiHolepunchPortType port_type)
 {
     ChiakiErrorCode err;
+    chiaki_socket_t sock = CHIAKI_INVALID_SOCKET;
+    bool selected_socket_owned = false;
     chiaki_mutex_lock(&session->state_mutex);
     if (port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL
         && !(session->state & SESSION_STATE_CUSTOMDATA1_RECEIVED))
@@ -1631,7 +1633,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
     http_check_session(session, true);
 
     // Find candidate that we can use to connect to the console
-    chiaki_socket_t sock = CHIAKI_INVALID_SOCKET;
     for(size_t i = 0; i < console_req->num_candidates; i++)
     {
         print_candidate(session->log, &console_req->candidates[i]);
@@ -1645,6 +1646,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
             port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL ? "control" : "data");
         goto cleanup;
     }
+    selected_socket_owned = true;
     chiaki_mutex_lock(&session->stop_mutex);
     if(session->main_should_stop)
     {
@@ -1716,24 +1718,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         goto cleanup_msg;
     }
     chiaki_mutex_unlock(&session->stop_mutex);
-    memcpy(session->ps_ip, selected_candidate.addr, sizeof(session->ps_ip));
-
-    chiaki_mutex_lock(&session->state_mutex);
-    if(port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL)
-    {
-        session->state |= SESSION_STATE_CTRL_ESTABLISHED;
-        session->ctrl_sock = sock;
-        session->ctrl_port = selected_candidate.port;
-        CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Control connection established.");
-    }
-    else
-    {
-        session->state |= SESSION_STATE_DATA_ESTABLISHED;
-        session->data_sock = sock;
-        CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Data connection established.");
-    }
-    chiaki_mutex_unlock(&session->state_mutex);
-
     chiaki_mutex_lock(&session->stop_mutex);
     if(session->main_should_stop)
     {
@@ -1750,6 +1734,27 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         CHIAKI_LOGE(session->log, "Sending extra request to ps failed");
         err = pserr;
     }
+    if(err == CHIAKI_ERR_SUCCESS)
+    {
+        memcpy(session->ps_ip, selected_candidate.addr, sizeof(session->ps_ip));
+    
+        chiaki_mutex_lock(&session->state_mutex);
+        if(port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL)
+        {
+            session->state |= SESSION_STATE_CTRL_ESTABLISHED;
+            session->ctrl_sock = sock;
+            session->ctrl_port = selected_candidate.port;
+            CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Control connection established.");
+        }
+        else
+        {
+            session->state |= SESSION_STATE_DATA_ESTABLISHED;
+            session->data_sock = sock;
+            CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Data connection established.");
+        }
+        chiaki_mutex_unlock(&session->state_mutex);
+        selected_socket_owned = false;
+    }
     log_session_state(session);
 
 cleanup_msg:
@@ -1757,6 +1762,8 @@ cleanup_msg:
     session_message_free(msg);
     chiaki_mutex_unlock(&session->notif_mutex);
 cleanup:
+    if(selected_socket_owned && !CHIAKI_SOCKET_IS_INVALID(sock))
+        CHIAKI_SOCKET_CLOSE(sock);
     if(err != CHIAKI_ERR_SUCCESS)
     {
         if(!CHIAKI_SOCKET_IS_INVALID(session->ipv4_sock))
@@ -1847,6 +1854,18 @@ CHIAKI_EXPORT void chiaki_holepunch_session_fini(Session* session)
         chiaki_mutex_unlock(&session->stop_mutex);
         chiaki_stop_pipe_stop(&session->select_pipe);
         chiaki_thread_join(&session->ws_thread, NULL);
+    }
+    // Close only sockets still owned by this connection. Transferred sockets
+    // are invalidated by RUDP/Takion and must not be closed again.
+    chiaki_socket_t remaining_sockets[] = {session->ctrl_sock, session->data_sock,
+        session->ipv4_sock, session->ipv6_sock};
+    for(size_t i = 0; i < sizeof(remaining_sockets)/sizeof(remaining_sockets[0]); ++i)
+    {
+        if(CHIAKI_SOCKET_IS_INVALID(remaining_sockets[i])) continue;
+        for(size_t j = i + 1; j < sizeof(remaining_sockets)/sizeof(remaining_sockets[0]); ++j)
+            if(remaining_sockets[j] == remaining_sockets[i])
+                remaining_sockets[j] = CHIAKI_INVALID_SOCKET;
+        CHIAKI_SOCKET_CLOSE(remaining_sockets[i]);
     }
     if(session->upnp_thread_running)
     {
@@ -4018,7 +4037,16 @@ static ChiakiErrorCode check_candidates(
             tv.tv_usec = SELECT_CANDIDATE_TIMEOUT_SEC * SECOND_US;
             tv.tv_sec = 0;
         }
+        chiaki_mutex_lock(&session->stop_mutex);
+        bool canceled = session->main_should_stop;
+        chiaki_mutex_unlock(&session->stop_mutex);
+        if(canceled) { err = CHIAKI_ERR_CANCELED; goto cleanup_sockets; }
         int ret = select(maxfd, &fds, NULL, NULL, &tv);
+#ifdef _WIN32
+        if(ret < 0 && WSAGetLastError() == WSAEINTR) continue;
+#else
+        if(ret < 0 && errno == EINTR) continue;
+#endif
 #ifdef _WIN32
 	    if (ret < 0 && WSAGetLastError() != WSAEINTR)
 #else

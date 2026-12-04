@@ -428,12 +428,14 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	err = chiaki_thread_create(&takion->thread, takion_thread_func, takion);
 	if(err != CHIAKI_ERR_SUCCESS) { ret = err; goto error_sock; }
 
+	// The caller owns its socket until successful creation of the worker.
+	if(sock && info->close_socket) *sock = CHIAKI_INVALID_SOCKET;
 	chiaki_thread_set_name(&takion->thread, "Chiaki Takion");
 
 	return CHIAKI_ERR_SUCCESS;
 
 error_sock:
-	if((!sock || info->close_socket) && !CHIAKI_SOCKET_IS_INVALID(takion->sock))
+	if(!sock && !CHIAKI_SOCKET_IS_INVALID(takion->sock))
 	{
 		CHIAKI_SOCKET_CLOSE(takion->sock);
 		takion->sock = CHIAKI_INVALID_SOCKET;

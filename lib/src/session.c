@@ -452,6 +452,7 @@ static void *session_thread_func(void *arg)
 		{
 			CHIAKI_LOGE(session->log, "Initializing rudp failed");
 			CHECK_STOP(quit);
+			QUIT(quit);
 		}
 	}
 	// PSN Connection
