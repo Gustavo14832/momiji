@@ -38,6 +38,8 @@ class PsnSignInActivity: AppCompatActivity()
 
 	private lateinit var binding: ActivityPsnSignInBinding
 	private var codeReceived = false
+	private var signInAttempt: PsnSignInAttempt? = null
+	private var webSession: PsnWebSession? = null
 
 	@SuppressLint("SetJavaScriptEnabled")
 	override fun onCreate(savedInstanceState: Bundle?)
@@ -49,7 +51,7 @@ class PsnSignInActivity: AppCompatActivity()
 		binding.toolbar.setNavigationOnClickListener { finish() }
 		binding.statusTextView.setText(PsnSignIn.fetchingText(purpose))
 
-		clearSession()
+		webSession = PsnWebSession()
 		binding.webView.settings.javaScriptEnabled = true
 		binding.webView.settings.domStorageEnabled = true
 		binding.webView.webViewClient = object: WebViewClient()
@@ -75,23 +77,26 @@ class PsnSignInActivity: AppCompatActivity()
 
 	override fun onDestroy()
 	{
+		signInAttempt?.close()
+		signInAttempt = null
+		webSession?.close()
+		webSession = null
 		binding.webView.destroy()
-		clearSession()
 		super.onDestroy()
 	}
 
 	private fun startSignIn()
 	{
+		signInAttempt?.close()
+		val attempt = PsnSignInAttempt(applicationContext, purpose)
+		signInAttempt = attempt
 		codeReceived = false
 		binding.statusTextView.visibility = View.GONE
 		binding.webView.visibility = View.VISIBLE
-		binding.webView.loadUrl(PsnAuth.loginUrl(purpose))
-	}
-
-	private fun clearSession()
-	{
-		CookieManager.getInstance().removeAllCookies(null)
-		WebStorage.getInstance().deleteAllData()
+		webSession?.clearThen {
+			if(!isDestroyed && !isFinishing && signInAttempt === attempt)
+				binding.webView.loadUrl(PsnAuth.loginUrl(purpose))
+		}
 	}
 
 	/**
@@ -113,12 +118,13 @@ class PsnSignInActivity: AppCompatActivity()
 			showError(getString(R.string.psn_sign_in_no_code))
 			return true
 		}
-		val purpose = purpose
+		val attempt = signInAttempt ?: return true
 		thread {
-			val result = runCatching { PsnSignIn.finish(applicationContext, code, purpose) }
+			val prepared = runCatching { attempt.prepare(code) }
 			runOnUiThread {
-				if(isDestroyed)
+				if(isDestroyed || isFinishing || signInAttempt !== attempt)
 					return@runOnUiThread
+				val result = prepared.mapCatching { attempt.complete(it) }
 				result.fold(
 					onSuccess = { accountId ->
 						setResult(RESULT_OK, Intent().also { if(accountId != null) it.putExtra(EXTRA_ACCOUNT_ID, accountId) })

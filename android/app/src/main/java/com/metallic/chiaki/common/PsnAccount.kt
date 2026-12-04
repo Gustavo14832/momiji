@@ -49,8 +49,8 @@ class PsnAccount(context: Context)
 
     fun beginSignIn(): Long = synchronized(lock) { ++attempt }
 
-    fun cancelSignIn(ticket: Long) = synchronized(lock) {
-        if (ticket == attempt) attempt++
+    fun cancelSignIn(ticket: Long) {
+        synchronized(lock) { if (ticket == attempt) attempt++ }
     }
 
     fun prepareSignIn(code: String): PreparedSignIn {
