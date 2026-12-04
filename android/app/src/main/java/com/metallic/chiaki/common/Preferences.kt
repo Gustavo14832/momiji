@@ -75,12 +75,6 @@ class Preferences(context: Context)
 	}
 
 	internal val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-	private val sharedPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-		when(key)
-		{
-			resolutionKey -> bitrateAutoSubject.onNext(bitrateAuto)
-		}
-	}.also { sharedPreferences.registerOnSharedPreferenceChangeListener(it) }
 
 	private val resources = context.resources
 	private val packageManager = context.packageManager
@@ -228,9 +222,24 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
-	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
-	private val bitrateAutoSubject by lazy { BehaviorSubject.createDefault(bitrateAuto) }
-	val bitrateAutoObservable: Observable<Int> get() = bitrateAutoSubject
+	// Exact values in chiaki_connect_video_profile_preset (independent of FPS/codec).
+	// Settings must not initialize JNI just to show an automatic bitrate.
+	val bitrateAuto get() = when(resolution) {
+		Resolution.RES_360P -> 2000
+		Resolution.RES_540P -> 6000
+		Resolution.RES_720P -> 10000
+		Resolution.RES_1080P -> 15000
+	}
+	val bitrateAutoObservable: Observable<Int> get() = Observable.create<Int> { emitter ->
+		val serial = emitter.serialize()
+		val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+			if(key == null || key == resolutionKey || key == fpsKey || key == codecKey)
+				serial.onNext(bitrateAuto)
+		}
+		sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+		emitter.setCancellable { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+		serial.onNext(bitrateAuto)
+	}.distinctUntilChanged()
 
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec

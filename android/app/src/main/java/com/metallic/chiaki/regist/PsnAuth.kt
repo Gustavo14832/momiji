@@ -61,7 +61,7 @@ object PsnAuth
 		val scope = if(purpose == Purpose.INTERNET_PLAY) SCOPE_INTERNET_PLAY else SCOPE_ACCOUNT_ID
 		val url = AUTHORIZE_URL +
 			"?service_entity=urn:service-entity:psn&response_type=code&client_id=$CLIENT_ID&redirect_uri=$REDIRECT_URI" +
-			"&scope=${Uri.encode(scope, ":")}&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay" +
+			"&scope=${Uri.encode(scope, ":")}&request_locale=pt_BR&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay" +
 			"&prompt=always&PlatformPrivacyWs1=minimal&"
 		// The tokens are made for a device id, which connecting through PSN needs
 		return if(purpose == Purpose.INTERNET_PLAY) "${url}duid=${newDeviceId()}&" else url

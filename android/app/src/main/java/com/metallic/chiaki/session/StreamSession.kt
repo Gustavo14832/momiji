@@ -267,8 +267,9 @@ class StreamSession(val connectInfo: ConnectInfo, val logManager: LogManager, va
 		val accountId: ByteArray
 		try
 		{
-			token = account.accessToken()
-			accountId = account.accountId ?: return PsnConnectError.SIGN_IN to null
+			val credentials = account.credentials()
+			token = credentials.accessToken
+			accountId = credentials.accountId
 		}
 		catch(e: PsnAuth.SignInRejectedException)
 		{

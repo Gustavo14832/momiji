@@ -533,8 +533,21 @@ class MainActivity : AppCompatActivity()
 
 	private fun chooseQuality(host: DisplayHost)
 	{
+		val preferences = viewModel.preferences
+		if(host is PsnDisplayHost) {
+			val choices = Preferences.Quality.values()
+			val titles = choices.map { getString(it.title) }.toTypedArray()
+			MaterialAlertDialogBuilder(this)
+				.setTitle(getString(R.string.quality_console_title, host.name))
+				.setSingleChoiceItems(titles, choices.indexOf(preferences.qualityAway)) { dialog, which ->
+					preferences.qualityAway = choices[which]
+					dialog.dismiss()
+				}
+				.setNegativeButton(R.string.action_connect_cancel_connect, null)
+				.show()
+			return
+		}
 		val registeredHost = host.registeredHost ?: return
-		val preferences = Preferences(this)
 		val current = preferences.consoleQuality(registeredHost.serverMac)
 		// The console's choices: the one in the settings, or a preset
 		val choices = listOf<Preferences.Quality?>(null) + Preferences.Quality.values().filter { it != Preferences.Quality.CUSTOM }
