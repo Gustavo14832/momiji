@@ -80,7 +80,7 @@ struct AudioOutput
 };
 
 // ao->stream_mutex must be locked
-static void open_stream(AudioOutput *ao)
+static void open_stream(AudioOutput *ao, bool reset_pcm = false)
 {
 	// Invalidate the old effects session before its stream is replaced.
 	ao->effect_session_id.store(0, std::memory_order_release);
@@ -88,6 +88,17 @@ static void open_stream(AudioOutput *ao)
 	{
 		ao->stream->close();
 		ao->old_streams.push_back(std::move(ao->stream));
+	}
+
+	if(reset_pcm)
+	{
+		// Called by the decoder's sole PCM producer with the old consumer closed.
+		ao->buf.Flush();
+		ao->queued.store(0, std::memory_order_relaxed);
+		ao->window_lowest = INT64_MAX;
+		ao->window_frames = 0;
+		ao->lowest_ms.store(0, std::memory_order_relaxed);
+		ao->skipped_ms.store(0, std::memory_order_relaxed);
 	}
 
 	// Try AAudio with a real effects session first. A failure to open OR start
@@ -181,7 +192,7 @@ extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t
 	std::lock_guard<std::mutex> lock(ao->stream_mutex);
 	ao->channels = channels;
 	ao->rate = rate;
-	open_stream(ao);
+	open_stream(ao, true);
 }
 
 extern "C" void android_chiaki_audio_output_set_device(int32_t device_id, void *audio_output)

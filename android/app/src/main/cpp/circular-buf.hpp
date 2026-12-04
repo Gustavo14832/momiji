@@ -8,7 +8,7 @@
 #include <string.h>
 #include <assert.h>
 
-#include <android/log.h>
+#include <stdint.h>
 
 template<size_t ChunksCount, size_t ChunkSize>
 class CircularBuffer
@@ -57,8 +57,9 @@ class CircularBuffer
 		 */
 		void Flush()
 		{
-			full_queue = Queue();
-			free_queue = Queue();
+			uint8_t *chunk;
+			while(full_queue.pop(chunk)) {}
+			while(free_queue.pop(chunk)) {}
 			FlushChunks();
 		}
 

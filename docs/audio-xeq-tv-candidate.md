@@ -42,3 +42,30 @@ SUMMARY: proposal; missing_order_contracts=0/8
 Cases: no-loss, one missing source with previous redundancy, burst redundancy, duplicate/old packets, startup padding, 16-bit sequence wrap, sources without redundancy, haptics unchanged.
 
 Tests cover *frame order*, not actual decoder audio quality, HDMI/XEQ compatibility, or device-level latency.
+
+## Reprodução na candidata de recuperação
+
+O receptor real entrega redundância útil antes das fontes atuais e conserva a ordem prévia de haptics. Os oito casos usam marcadores, incluem perda, duplicação, reordenação e volta do contador de 16 bits. No Termux com Clang e ASan/UBSan passaram 8/8. Ao substituir apenas `audioreceiver.c` pelo arquivo de `adcc0c22`, passaram 4/8. A fila PCM completou 50 ciclos de troca com fragmentos parcialmente escritos e lidos.
+
+```sh
+cc -std=gnu11 -O1 -g -fsanitize=address,undefined -Ilib/include \
+  test/recovery-audio-order.c lib/src/audioreceiver.c lib/src/log.c \
+  lib/src/thread.c lib/src/time.c lib/src/packetstats.c -pthread -o ./audio-order
+./audio-order
+c++ -std=c++17 -fsanitize=address,undefined -Iandroid/app/src/main/cpp \
+  test/recovery-pcm-queue.cpp -o ./pcm-queue
+./pcm-queue
+```
+
+O decoder consulta os metadados de saída do MediaCodec e abre Oboe com os canais e a taxa do PCM entregue. Um novo formato reinicia a fila antes do primeiro quadro, inclusive para uma nova instância do decoder. O tamanho válido vem de `AMediaCodecBufferInfo.size`. A representação interna continua PCM16. [Referência NDK](https://developer.android.com/ndk/reference/group/media#amediacodec_getoutputbuffer) e [contrato de formato Android](https://developer.android.com/reference/android/media/MediaFormat#KEY_PCM_ENCODING).
+
+A execução do decoder de sistema no Samsung SM-A505F, Android API 33, usou 20 unidades Opus de silêncio de 20 ms em cada configuração. Para o cabeçalho de 48 kHz, o codec produziu 19.200 amostras mono e 38.400 estéreo. Para o cabeçalho estéreo de 24 kHz, o codec produziu 38.400 amostras a **48 kHz**. A revisão anterior reportava 24 kHz ao estágio de saída nesse terceiro caso, duplicando a duração nominal do mesmo PCM. A candidata passou nos três casos com ASan/UBSan, incluindo recriação do codec. O teste chama o decoder por seus callbacks de sessão e captura PCM na memória. A rota HDMI, os efeitos externos, a qualidade sonora percebida, a sessão PSN e a latência na TV Box continuam pendentes de medição.
+
+```sh
+# Termux no dispositivo Android
+clang -std=gnu11 -O1 -g -fsanitize=address,undefined \
+  -Iandroid/app/src/main/cpp -Ilib/include test/android-audio-decoder.c \
+  android/app/src/main/cpp/audio-decoder.c lib/src/log.c lib/src/thread.c \
+  lib/src/time.c -pthread -lmediandk -o ./audio-device
+timeout 15 ./audio-device
+```
