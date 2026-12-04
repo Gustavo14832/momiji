@@ -25,6 +25,11 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -Iandroid/app/src/main/cpp test/recovery-timing.c -o "$RUNNER_TEMP/test-recovery-timing"
           "$RUNNER_TEMP/test-recovery-timing"
+      - name: Validate Vulkan frame pacing (host simulation)
+        run: |
+          VULKAN_SRC=android/app/src/main/cpp/vulkan
+          g++ -std=c++17 -O2 -I"$VULKAN_SRC" "$VULKAN_SRC/frame_pacer.cpp" "$VULKAN_SRC/tests/frame_pacer_test.cpp" -o "$RUNNER_TEMP/test-frame-pacer"
+          "$RUNNER_TEMP/test-frame-pacer"
       - name: Initialize Android native dependencies
         run: |
           git submodule update --init --depth 1 \
@@ -67,16 +72,50 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;26.1.10909125" \
             "cmake;3.22.1"
-      - name: Compile Android test APK (not a Momiji TV update)
+      - name: Compile Android debug and unsigned release candidates (not a TV update)
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleFdroidDebug
-      - name: Preserve build logs and test APK
+        shell: bash
+        run: |
+          # Retry only Maven Central's transient HTTP 429. Do not mask compilation errors.
+          set -o pipefail
+          mkdir -p app/build/reports/recovery
+          for attempt in 1 2 3; do
+            log="app/build/reports/recovery/gradle-attempt-$attempt.log"
+            if ./gradlew --no-daemon :app:assembleFdroidDebug :app:assembleFdroidRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'repo\.maven\.apache\.org.*(429|Too Many Requests)' "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 45))"
+          done
+          exit 1
+      - name: Verify isolated release package and ABI layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          tools="$SDK_ROOT/build-tools/36.0.0"
+          mapfile -t apks < <(find android/app/build/outputs/apk/fdroid/release -maxdepth 1 -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          "$tools/aapt" dump badging "$apk" | tee android/app/build/reports/recovery/release-badging.txt
+          grep -F "package: name='io.github.gustavo14832.momiji.tv.recovery' versionCode='30'" android/app/build/reports/recovery/release-badging.txt
+          ! grep -q '^application-debuggable' android/app/build/reports/recovery/release-badging.txt
+          unzip -Z1 "$apk" > android/app/build/reports/recovery/release-entries.txt
+          for abi in arm64-v8a armeabi-v7a; do
+            grep -Fx "lib/$abi/libchiaki-jni.so" android/app/build/reports/recovery/release-entries.txt
+            grep -Fx "lib/$abi/libtwilight-vulkan.so" android/app/build/reports/recovery/release-entries.txt
+          done
+          sha256sum "$apk" | tee android/app/build/reports/recovery/release-sha256.txt
+      - name: Preserve build logs and isolated candidates
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: audio-xeq-build-candidate-unsigned-update-incompatible
+          name: momiji-recovery-candidates-not-production
           path: |
             android/app/build/outputs/apk/fdroid/debug/*.apk
+            android/app/build/outputs/apk/fdroid/release/*.apk
             android/app/build/reports/**
           if-no-files-found: ignore
           retention-days: 7
