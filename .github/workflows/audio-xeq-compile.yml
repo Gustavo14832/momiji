@@ -1,0 +1,55 @@
+name: Audio/XEQ candidate validation
+
+on:
+  push:
+    branches: [feature/audio-xeq-tv-validation]
+  pull_request:
+    branches: [twilight/remote-hevc-vulkan]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-native-and-kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize Android native dependencies
+        run: |
+          git submodule update --init --depth 1 \
+            android/app/src/main/cpp/oboe \
+            third-party/mbedtls \
+            third-party/json-c \
+            third-party/miniupnp \
+            third-party/curl \
+            third-party/nanopb \
+            third-party/jerasure \
+            third-party/gf-complete
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install pinned SDK/NDK/CMake toolchain
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+      - name: Compile Android test APK (not a Momiji TV update)
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleFdroidDebug
+      - name: Preserve build logs and test APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-xeq-build-candidate-unsigned-update-incompatible
+          path: |
+            android/app/build/outputs/apk/fdroid/debug/*.apk
+            android/app/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7
