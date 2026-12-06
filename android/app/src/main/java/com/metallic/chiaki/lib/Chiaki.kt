@@ -240,7 +240,10 @@ data class ControllerState constructor(
 		leftY = maxAbs(leftY, o.leftY),
 		rightX = maxAbs(rightX, o.rightX),
 		rightY = maxAbs(rightY, o.rightY),
-		touches = touches.zip(o.touches) { a, b -> if(a.id >= 0) a else b }.toTypedArray(),
+		touches = Array(minOf(touches.size, o.touches.size)) { i ->
+			val first = touches[i]
+			if(first.id >= 0) first else o.touches[i]
+		},
 		gyroX = gyroX,
 		gyroY = gyroY,
 		gyroZ = gyroZ,

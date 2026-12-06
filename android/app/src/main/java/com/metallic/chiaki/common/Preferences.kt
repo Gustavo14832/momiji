@@ -59,6 +59,7 @@ class Preferences(context: Context)
 
 	companion object
 	{
+		const val IMMEDIATE_JOYSTICK = "stream_immediate_joystick"
 		const val AWAY_HEVC_VULKAN = "stream_away_hevc_vulkan"
 		val resolutionAll = Resolution.values()
 		/** Little data and delay, for a weak network and away from home */
@@ -90,6 +91,8 @@ class Preferences(context: Context)
 
 	private val isTwilight = Build.DEVICE.equals("twilight", ignoreCase = true)
 	private val remoteSharpBitrateDefault = if(isTwilight) TWILIGHT_REMOTE_SHARP_BITRATE else SHARP_BITRATE_PS5
+	val immediateJoystick get() = sharedPreferences.getBoolean(IMMEDIATE_JOYSTICK, isTwilight)
+
 	private val resolutionDefault = if(isTv) Resolution.RES_1080P else Resolution.RES_720P
 
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)

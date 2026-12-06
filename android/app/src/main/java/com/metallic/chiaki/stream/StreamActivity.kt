@@ -121,6 +121,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(joystickFocusListener)
 		window.decorView.setOnSystemUiVisibilityChangeListener(this)
 
 		viewModel.onScreenControlsVisible.observe(this, Observer {
@@ -781,6 +783,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 
 	override fun onDestroy()
 	{
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(joystickFocusListener)
 		super.onDestroy()
 		rumble?.stop()
 		videoRenderer?.release()
@@ -876,9 +880,27 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			})
 	}
 
+	// Android routes non-pointer input through the focused view. Track focus without
+	// moving it, so the controller can still navigate stream controls normally.
+	private var immediateJoystick = false
+	@RequiresApi(Build.VERSION_CODES.R)
+	private fun applyJoystickDispatch(view: View) {
+		val source = if (immediateJoystick) InputDevice.SOURCE_CLASS_JOYSTICK else InputDevice.SOURCE_CLASS_NONE
+		view.requestUnbufferedDispatch(source)
+	}
+
+	private val joystickFocusListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window.decorView.hasWindowFocus())
+			applyJoystickDispatch(focused ?: window.decorView)
+	}
+
 	override fun onWindowFocusChanged(hasFocus: Boolean)
 	{
 		super.onWindowFocusChanged(hasFocus)
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			immediateJoystick = hasFocus && ::viewModel.isInitialized && viewModel.input.preferences.immediateJoystick
+			applyJoystickDispatch(currentFocus ?: window.decorView)
+		}
 		if(hasFocus)
 		{
 			hideSystemUI()
