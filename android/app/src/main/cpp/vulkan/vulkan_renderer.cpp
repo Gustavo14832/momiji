@@ -12,6 +12,7 @@
 #include <android/looper.h>
 
 #include "shaders_spv.h"
+#include "sdr_color.h"
 
 #define LOG_TAG "VulkanRenderer"
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -1002,7 +1003,7 @@ bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_
         return false;
     }
 
-    ImportedBuffer* imported = importBuffer(frame->buffer);
+    ImportedBuffer* imported = importBuffer(*frame);
     if (!imported || !ensurePipeline()) {
         return false;
     }
@@ -1581,7 +1582,7 @@ void VulkanRenderer::applyHdrMetadata() {
     }
 }
 
-bool VulkanRenderer::ensureConversion(const ConversionKey& key) {
+bool VulkanRenderer::ensureConversion(const ConversionKey& key, int32_t dataSpace) {
     if (haveConversion_ && key == conversionKey_) {
         return true;
     }
@@ -1665,8 +1666,8 @@ bool VulkanRenderer::ensureConversion(const ConversionKey& key) {
 
     conversionKey_ = key;
     haveConversion_ = true;
-    ALOGI("YCbCr conversion: external format %" PRIu64 ", format %d, model %d, range %d, filter %d",
-          key.externalFormat, key.format, key.model, key.range, key.filter);
+    ALOGI("YCbCr conversion: external format %" PRIu64 ", format %d, model %d, range %d, filter %d, AImage dataspace 0x%x",
+          key.externalFormat, key.format, key.model, key.range, key.filter, static_cast<unsigned>(dataSpace));
     return true;
 }
 
@@ -1761,12 +1762,25 @@ bool VulkanRenderer::ensurePipeline() {
     return true;
 }
 
-VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(AHardwareBuffer* buffer) {
+VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(const VideoFrame& frame) {
+    AHardwareBuffer* buffer = frame.buffer;
+    int32_t dataSpace = ADATASPACE_UNKNOWN;
+    if (ndk_->AImage_getDataSpace && ndk_->AImage_getDataSpace(frame.image, &dataSpace) != AMEDIA_OK) {
+        dataSpace = ADATASPACE_UNKNOWN;
+    }
+    const VideoColor fallback {config_.colorspace == 0 ? ColorMatrix::Bt601 :
+                               config_.colorspace == 2 ? ColorMatrix::Bt2020 : ColorMatrix::Bt709,
+                               config_.fullRange};
+    const VideoColor color = sampledColor(dataSpace, hdrActive_, fallback);
+    const VkSamplerYcbcrModelConversion model = color.matrix == ColorMatrix::Bt601 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
+                                                color.matrix == ColorMatrix::Bt2020 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
+                                                                                      VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+    const VkSamplerYcbcrRange range = color.fullRange ? VK_SAMPLER_YCBCR_RANGE_ITU_FULL : VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
     VkAndroidHardwareBufferFormatPropertiesANDROID formatProps {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
     VkAndroidHardwareBufferPropertiesANDROID props {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
     props.pNext = &formatProps;
 
-    // The color model can change with HDR, so the key is checked even for known buffers
+    // A recycled hardware buffer can carry a new color matrix or range.
     auto it = imports_.find(buffer);
     if (it == imports_.end() || !haveConversion_) {
         VkResult result = vk_.vkGetAndroidHardwareBufferPropertiesANDROID(device_, buffer, &props);
@@ -1785,37 +1799,25 @@ VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(AHardwareBuffer* bu
         key.filter = (!key.ycbcr || (formatProps.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT))
                      ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
 
-        // We know how the host encoded the stream, so use that instead of what the buffer
-        // suggests. Sunshine sends HDR as BT.2020.
-        int colorspace = hdrActive_ ? 2 : config_.colorspace;
-        key.model = colorspace == 0 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
-                    colorspace == 2 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
-                                      VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
-        key.range = config_.fullRange ? VK_SAMPLER_YCBCR_RANGE_ITU_FULL : VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
-        if (!key.ycbcr) {
+        if (key.ycbcr) {
+            key.model = model;
+            key.range = range;
+        } else {
             key.components = {};
         }
 
-        if (!ensureConversion(key)) {
+        if (!ensureConversion(key, dataSpace)) {
             return nullptr;
         }
         // A new conversion drops every import, including this buffer's
         it = imports_.find(buffer);
     }
-    else {
-        const int colorspace = hdrActive_ ? 2 : config_.colorspace;
-        const VkSamplerYcbcrModelConversion model =
-                colorspace == 0 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
-                colorspace == 2 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
-                                  VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
-        if (conversionKey_.ycbcr && conversionKey_.model != model) {
-            ConversionKey key = conversionKey_;
-            key.model = model;
-            if (!ensureConversion(key)) {
-                return nullptr;
-            }
-            it = imports_.find(buffer);
-        }
+    else if (conversionKey_.ycbcr && (conversionKey_.model != model || conversionKey_.range != range)) {
+        ConversionKey key = conversionKey_;
+        key.model = model;
+        key.range = range;
+        if (!ensureConversion(key, dataSpace)) return nullptr;
+        it = imports_.find(buffer);
     }
 
     if (it != imports_.end()) {

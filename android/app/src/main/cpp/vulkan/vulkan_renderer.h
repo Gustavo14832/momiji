@@ -169,10 +169,10 @@ private:
     bool ensureSwapchain();
     bool createSwapchain();
     void destroySwapchain();
-    bool ensureConversion(const ConversionKey& key);
+    bool ensureConversion(const ConversionKey& key, int32_t dataSpace);
     void destroyConversion();
     bool ensurePipeline();
-    ImportedBuffer* importBuffer(AHardwareBuffer* buffer);
+    ImportedBuffer* importBuffer(const VideoFrame& frame);
     void destroyImport(AHardwareBuffer* buffer, ImportedBuffer& imported);
     void evictImports();
     void applyHdrMetadata();

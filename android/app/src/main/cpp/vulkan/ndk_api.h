@@ -27,6 +27,8 @@ struct NdkApi {
     media_status_t (*AImageReader_acquireNextImage)(AImageReader* reader, AImage** image);
     void (*AImage_delete)(AImage* image);
     media_status_t (*AImage_getHardwareBuffer)(const AImage* image, AHardwareBuffer** buffer);
+    // Optional since API 34.
+    media_status_t (*AImage_getDataSpace)(const AImage* image, int32_t* dataSpace);
     media_status_t (*AImage_getTimestamp)(const AImage* image, int64_t* timestampNs);
     media_status_t (*AImage_getCropRect)(const AImage* image, AImageCropRect* rect);
 

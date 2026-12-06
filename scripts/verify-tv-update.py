@@ -74,7 +74,7 @@ def run(tool_dir, tool, *args):
     return process.stdout
 
 
-def inspect(apk, mode, tool_dir, previous_code=29):
+def inspect(apk, mode, tool_dir, previous_code=29, recovery_cert=None):
     with apk.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     badging = run(tool_dir, "aapt", "dump", "badging", apk)
@@ -93,12 +93,13 @@ def inspect(apk, mode, tool_dir, previous_code=29):
     libraries = native_libraries(apk)
     run(tool_dir, "zipalign", "-c", "-P", "16", "4", apk)
     cert = None
-    if not recovery:
+    if not recovery or recovery_cert is not None:
+        expected_cert = recovery_cert if recovery else CERT
         signing = run(tool_dir, "apksigner", "verify", "--verbose", "--print-certs", apk)
         signers = re.findall(r"^(?:Signer #\d+|V[\d.]+ Signer(?: #\d+)?:) certificate SHA-256 digest: ([A-Fa-f0-9]{64})$", signing, re.M)
         require(re.search(r"^Number of signers: 1$", signing, re.M) and
-                {s.lower() for s in signers} == {CERT}, "Wrong or additional signer")
-        cert = CERT
+                {s.lower() for s in signers} == {expected_cert}, "Wrong or additional signer")
+        cert = expected_cert
     return dict(mode=mode, package=package, versionCode=code, versionName=version, sha256=digest,
                 certificateSha256=cert, nativeLoadAlignments=libraries)
 
@@ -110,14 +111,19 @@ def main():
     parser.add_argument("--previous", type=Path, help="Original 1.2.1 APK, required for update")
     parser.add_argument("--highest-distributed-code", type=int, default=29)
     parser.add_argument("--tools", type=Path, help="Android SDK build-tools directory")
+    parser.add_argument("--recovery-cert", help="Require this test signing certificate SHA-256 in recovery mode")
     args = parser.parse_args()
+    if args.recovery_cert:
+        args.recovery_cert = args.recovery_cert.lower()
+        if args.mode != "recovery" or not re.fullmatch("[a-f0-9]{64}", args.recovery_cert) or args.recovery_cert == CERT:
+            parser.error("--recovery-cert requires recovery mode and a test certificate distinct from production")
     if (args.mode == "update") != bool(args.previous):
         parser.error("update requires --previous; omit it for other modes")
     try:
         code = max(29, args.highest_distributed_code)
         if args.previous:
             inspect(args.previous, "reference", args.tools)
-        print(json.dumps(inspect(args.apk, args.mode, args.tools, code), indent=2))
+        print(json.dumps(inspect(args.apk, args.mode, args.tools, code, args.recovery_cert), indent=2))
     except (ValueError, OSError, zipfile.BadZipFile, struct.error) as err:
         sys.exit(f"Verification failed: {err}")
 

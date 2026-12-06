@@ -50,6 +50,7 @@ namespace {
         ok &= loadSymbol("AImageReader_acquireNextImage", api.AImageReader_acquireNextImage);
         ok &= loadSymbol("AImage_delete", api.AImage_delete);
         ok &= loadSymbol("AImage_getHardwareBuffer", api.AImage_getHardwareBuffer);
+        loadSymbol("AImage_getDataSpace", api.AImage_getDataSpace, false);
         ok &= loadSymbol("AImage_getTimestamp", api.AImage_getTimestamp);
         ok &= loadSymbol("AImage_getCropRect", api.AImage_getCropRect);
 

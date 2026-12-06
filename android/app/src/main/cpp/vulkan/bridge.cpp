@@ -16,7 +16,7 @@ Java_com_metallic_chiaki_stream_VulkanOutput_create(JNIEnv* env, jobject, jobjec
     config.streamFps = fps;
     config.framePacing = mode;
     config.jitterBuffer = jitter;
-    config.colorspace = 1; // SDR BT.709
+    config.colorspace = 1; // SDR fallback when the decoder image lacks usable color metadata.
     config.displayRefreshHz = hz;
     auto renderer = VulkanRenderer::create(window, config);
     ANativeWindow_release(window);

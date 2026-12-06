@@ -47,6 +47,7 @@ jobs:
         run: |
           test/psn-host/run.sh
           test/console-host/run.sh
+          test/settings-document/run.sh
 
   android-native-and-kotlin:
     runs-on: ubuntu-24.04

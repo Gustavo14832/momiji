@@ -8,8 +8,8 @@ if [ -n "${MOMIJI_DOCUMENT_JARS:-}" ]; then
     cp "$MOMIJI_DOCUMENT_JARS/moshi.jar" "$MOMIJI_DOCUMENT_JARS/okio.jar" "$suite/"
 else
     repo=https://repo.maven.apache.org/maven2/com/squareup
-    curl -fsSL "$repo/moshi/moshi/1.15.0/moshi-1.15.0.jar" -o "$suite/moshi.jar"
-    curl -fsSL "$repo/okio/okio/2.10.0/okio-2.10.0.jar" -o "$suite/okio.jar"
+    curl --retry 2 -fsSL "$repo/moshi/moshi/1.15.0/moshi-1.15.0.jar" -o "$suite/moshi.jar"
+    curl --retry 2 -fsSL "$repo/okio/okio/2.10.0/okio-2.10.0.jar" -o "$suite/okio.jar"
 fi
 (cd "$suite" && sha256sum -c - <<'HASH'
 350d48c34df4a8ef4f1475aa65ef0e54c4d8302a71efc9f6c09d0e98fd4c63c6  moshi.jar
