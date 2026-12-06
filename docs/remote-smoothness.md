@@ -4,7 +4,7 @@ Perfil de referência para PS5, Xiaomi TV Box S de 3ª geração e tela Full HD 
 
 ## Configuração de referência
 
-Usar o perfil remoto Sharp em 1920×1080, até 60 FPS, HEVC SDR, Vulkan Balanced, proporção Ajustar e saída HDMI 1080p. Selecionar 100 Mbps para o primeiro ensaio. O número selecionado é um pedido ao PS5. Registrar a resolução decodificada e a taxa de vídeo recebida no percurso real entre as duas casas. Uma redução observada nessas medidas invalida uma comparação de suavidade a qualidade constante. [Perfil de imagem e negociação](remote-image.md)
+Usar o perfil remoto Sharp em 1920×1080, até 60 FPS, HEVC SDR, saída direta, proporção Ajustar e saída HDMI 1080p60. Selecionar 100 Mbps para o primeiro ensaio. Comparar Vulkan Balanced como segunda condição, mantendo o codec e o bitrate. O número selecionado é um pedido ao PS5. Registrar a resolução decodificada e a taxa de vídeo recebida no percurso real entre as duas casas. Uma redução observada nessas medidas invalida uma comparação de suavidade a qualidade constante. [Perfil de imagem e negociação](remote-image.md)
 
 Manter a fila limitada e a apresentação sincronizada com a tela. Preservar pixels, proporção, faixa de cor e precisão de saída ao testar cada mudança. Usar o mesmo perfil, com filtros extras e dithering desligados. Evitar suavização por interpolação, resolução dinâmica adicionada pelo cliente, redução automática de bitrate, nitidez artificial ou descarte periódico para produzir um contador estável. Preservar a superfície direta como alternativa de recuperação e comparação.
 

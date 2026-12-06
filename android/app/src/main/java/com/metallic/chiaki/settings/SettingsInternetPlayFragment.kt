@@ -77,7 +77,7 @@ class SettingsInternetPlayFragment: PreferenceFragmentCompat(), TitleFragment
                 key = Preferences.AWAY_HEVC_VULKAN
                 setTitle(R.string.away_vulkan_title)
                 setSummary(R.string.away_vulkan_summary)
-                setDefaultValue(false)
+                setDefaultValue(preferences.awayHevcVulkan)
             })
 			if(preferences.qualityAway == Preferences.Quality.SHARP)
 				accountCategory.addPreference(Preference(context).apply {

@@ -15,7 +15,7 @@ O pacote de teste usa `io.github.gustavo14832.momiji.tv.recovery`, código 30 e 
 
 ## Perfil inicial para a Mi Box
 
-Use o PS5 por **Jogar longe de casa**, Ethernet na Box, **Nítida** com **25 Mbps**, **1080p60**, **HEVC SDR**, **Vulkan Balanced** e proporção **Ajustar**. Selecione no monitor e na Box um modo Full HD compatível, confira a frequência efetiva e mantenha nitidez extra, redução de banding e upscaling desligados na primeira medição. O teste de negociação serializa os sete valores de 15 a 100 Mbps. O maior valor útil se determina pelo tráfego de vídeo montado, perda, recuperação, intervalos de apresentação e inspeção da mesma cena nas duas casas.
+Use o PS5 por **Jogar longe de casa**, Ethernet na Box, **Nítida** com **100 Mbps solicitados**, **1080p60**, **HEVC SDR com saída direta** e proporção **Ajustar**. Selecione no monitor e na Box um modo Full HD compatível, confira a frequência efetiva e mantenha nitidez extra, redução de banding e upscaling desligados na primeira medição. O teste de negociação serializa os sete valores de 15 a 100 Mbps. O maior valor útil se determina pelo tráfego de vídeo montado, perda, recuperação, intervalos de apresentação e inspeção da mesma cena nas duas casas.
 
 Mantenha a taxa PCM produzida pelo decoder, a saída HDMI do monitor e o preset habitual do XEQ. O caminho de produção do áudio usa Opus, PCM16 e Oboe. Converter esse PCM para um formato maior na saída não restaura precisão. A API de libopus oferece decodificação float, mas trocar o decoder, medir o custo e demonstrar uma vantagem nessa rota é trabalho experimental. [API oficial do decoder Opus](https://opus-codec.org/docs/opus_api-1.5/group__opus__decoder.html)
 

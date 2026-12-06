@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
 import com.metallic.chiaki.R
@@ -65,6 +66,7 @@ class Preferences(context: Context)
 		/** A PS4 Pro can't stream much more */
 		private const val SHARP_BITRATE_PS4 = 15000
 		private const val SHARP_BITRATE_PS5 = 25000
+		private const val TWILIGHT_REMOTE_SHARP_BITRATE = 100000
 		// Fidelity first on this TV-box fork; existing explicit choices are preserved.
 		val qualityAwayDefault = Quality.SHARP
 		val awaySharpBitrates = listOf(15000, 25000, 40000, 50000, 60000, 80000, 100000)
@@ -86,6 +88,8 @@ class Preferences(context: Context)
 	val isTv = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 			|| packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 
+	private val isTwilight = Build.DEVICE.equals("twilight", ignoreCase = true)
+	private val remoteSharpBitrateDefault = if(isTwilight) TWILIGHT_REMOTE_SHARP_BITRATE else SHARP_BITRATE_PS5
 	private val resolutionDefault = if(isTv) Resolution.RES_1080P else Resolution.RES_720P
 
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)
@@ -259,7 +263,7 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putString(qualityKey, value.value).apply() }
 
 	/** For playing away from home, where the network is usually slower. Custom has the same values as at home. */
-	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, isTv)
+	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, isTv && !isTwilight)
 
 	val qualityAwayKey get() = "stream_quality_away"
 	var qualityAway: Quality
@@ -268,8 +272,8 @@ class Preferences(context: Context)
 
 	/** Requested PS5 bitrate for the 1080p60 remote Sharp preset, independent of LAN. */
 	var awaySharpBitrate: Int
-		get() = sharedPreferences.getInt("stream_away_sharp_bitrate", SHARP_BITRATE_PS5)
-			.let { if(it in awaySharpBitrates) it else SHARP_BITRATE_PS5 }
+		get() = sharedPreferences.getInt("stream_away_sharp_bitrate", remoteSharpBitrateDefault)
+			.let { if(it in awaySharpBitrates) it else remoteSharpBitrateDefault }
 		set(value) {
 			if(value in awaySharpBitrates)
 				sharedPreferences.edit().putInt("stream_away_sharp_bitrate", value).apply()
