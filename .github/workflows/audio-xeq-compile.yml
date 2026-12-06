@@ -96,6 +96,15 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;26.1.10909125" \
             "cmake;3.22.1"
+      - name: Check SDR color selection against the pinned NDK definitions
+        run: |
+          ndk="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64"
+          headers="$RUNNER_TEMP/sdr-headers"
+          mkdir -p "$headers/android"
+          cp "$ndk/sysroot/usr/include/android/data_space.h" "$headers/android/"
+          vulkan=android/app/src/main/cpp/vulkan
+          clang++ -std=c++17 -I"$headers" -I"$vulkan" "$vulkan/tests/sdr_color_test.cpp" -o "$RUNNER_TEMP/test-sdr"
+          "$RUNNER_TEMP/test-sdr"
       - name: Compile Android debug and unsigned release candidates (not a TV update)
         working-directory: android
         shell: bash
