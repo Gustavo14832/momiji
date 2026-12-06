@@ -6,6 +6,12 @@ Para o Momiji na Mi Box S de 3ª geração, o perfil inicial usa HEVC SDR com sa
 
 No Vibepollo, fec_percentage = 1 configura no host uma proporção nominal de pacotes de correção por dados. A paridade efetiva depende da divisão em blocos. O controle de two-pass pertence ao encoder NVENC no host. No protocolo PS5 aqui implementado não há campo verificado para solicitar esse percentual ou selecionar multipass. Preservar o FEC recebido. Manter filtros extras desligados e observar padrão, faixa e transferência de cor antes de interpretar ou mudar yuvCoefficient.
 
+## Preservação da suavidade em futuras mudanças
+
+A referência é o perfil do commit `7c82024b` para PS5 remoto na `twilight`. Em cada revisão que altere esse perfil, indicar ao proprietário qual etapa muda e o possível efeito sobre a resposta do controle ou a regularidade do movimento. Conferir tanto uma instalação sem preferências quanto uma atualização com escolhas salvas.
+
+Com Vulkan desligado, a redução de faixas de cor (debanding) e o upscaling compatível também precisam estar desligados para o decoder entregar diretamente à SurfaceView. Conferir esse caminho ao alterar preferências, filtros ou superfícies. Revisar também mudanças que aumentem a fila de vídeo, alterem a recuperação de quadros atrasados ou mudem o pedido de frequência à tela. Ao comparar renderizadores, manter codec, resolução e bitrate iguais e registrar qualquer variação do sinal recebido. Distinguir o efeito previsto de um efeito observado no aparelho.
+
 ## Origem e escopo
 
 As metas de 60 FPS, os ensaios do sincronizador e os critérios para preservar a imagem estão no [plano de suavidade remota](remote-smoothness.md).
