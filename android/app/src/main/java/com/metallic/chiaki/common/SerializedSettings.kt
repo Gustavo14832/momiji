@@ -181,7 +181,7 @@ fun importSettingsFromUri(activity: Activity, uri: Uri, disposable: CompositeDis
     fun canShow() = !disposable.isDisposed && activity.canShowSettingsDialog()
     fun failure(message: Int) {
         if(canShow()) MaterialAlertDialogBuilder(activity)
-            .setMessage(message)
+            .setMessage(activity.getString(R.string.alert_message_import_failed, activity.getString(message)))
             .setPositiveButton(R.string.action_import_failed_ack, null)
             .show().closeWith(disposable)
     }
