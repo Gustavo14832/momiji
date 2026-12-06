@@ -1,0 +1,16 @@
+Ensaio local de imagem HEVC (6 de dezembro de 2026)
+Evidência sintética; sem captura do jogo ou acesso à Mi Box.
+x265 4.3+1-e9b8812, NEON, ultrafast, zerolatency; YUV 4:2:0 de 8 bits com crominância neutra. Quatro sequências determinísticas de 48 quadros, 1920x1080 a 60 FPS. Faixa inferior com textura fina de luminância, faixa superior com céu e, nos cenários 2 e 3, pontos em queda.
+0: textura parada; 1: deslocamento rígido de 5 px/quadro; 2: deslocamento com deformação variável por linha e tempo; 3: mesma cena com mistura de 75% do quadro atual e 25% do anterior na origem.
+MAE luma = média do erro absoluto de luminância na textura. MAE edge = erro absoluto médio da diferença horizontal entre pixels adjacentes, em posições onde o gradiente absoluto na entrada do encoder é >=32. Menor é melhor. Primeiros oito quadros excluídos das métricas. Bitrate real inclui os 48 quadros e cabeçalhos, sem overhead de rede. Janela curta; não estima vazão sustentada nem qualidade perceptual no PS5.
+Rastro: nas posições antes ocupadas pela folha e já vazias no quadro limpo, comparar a luminância do céu limpo com a entrada e a reconstrução do encoder. A métrica é o erro absoluto médio nessas posições, não a porcentagem de folhas recuperadas.
+Reprodução (em uma pasta temporária com espaço livre, usando os fontes anexos):
+  clang++ -O2 scene.cpp -o scene
+  clang++ -O2 trail.cpp -o trail
+  ./scene gen 2 > clean.yuv
+  ./scene gen 3 > src.yuv
+  x265 --input src.yuv --input-res 1920x1080 --fps 60 --frames 48 --preset ultrafast --tune zerolatency --pools 3 --frame-threads 1 --bitrate 100000 --vbv-maxrate 100000 --vbv-bufsize 100000 --recon rec.yuv -o out.hevc
+  ./scene metric rec.yuv
+  ./trail clean.yuv src.yuv rec.yuv
+  python figura.py
+Repetir gen com modos 0,1,2,3 e com bitrate/maxrate/bufsize de 60000 ou 100000 para reproduzir a tabela. O controle compara clean.yuv com a sua própria reconstrução no alvo de 100000.

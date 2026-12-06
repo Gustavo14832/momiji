@@ -12,6 +12,14 @@ A referência é o perfil do commit `7c82024b` para PS5 remoto na `twilight`. Em
 
 Com Vulkan desligado, a redução de faixas de cor (debanding) e o upscaling compatível também precisam estar desligados para o decoder entregar diretamente à SurfaceView. Conferir esse caminho ao alterar preferências, filtros ou superfícies. Revisar também mudanças que aumentem a fila de vídeo, alterem a recuperação de quadros atrasados ou mudem o pedido de frequência à tela. Ao comparar renderizadores, manter codec, resolução e bitrate iguais e registrar qualquer variação do sinal recebido. Distinguir o efeito previsto de um efeito observado no aparelho.
 
+## Como investigar folhas com rastro e vegetação borrada
+
+No painel de estatísticas, compare a resolução solicitada com a informada pelo decodificador. A indicação “abaixo do solicitado” aparece quando pelo menos uma das duas dimensões é menor. Por exemplo, uma sessão que solicita 1920×1080 e recebe 1280×720 tem menos amostras para representar as folhas, mesmo com a saída HDMI em 1080p. O painel aguarda o formato informado pelo decoder antes de fazer a comparação.
+
+No mesmo trecho de jogo, observe a folhagem com a câmera parada, repita uma panorâmica em velocidade constante e depois atravesse a vegetação rapidamente. Registre a resolução, o bitrate recebido e a variação dos contadores de perda e recuperação em cada passagem. Se o rastro também aparecer na saída HDMI local do PS5 na mesma cena, ele já é visível antes da transmissão. Se surgir apenas no streaming, compare as passagens a 60 e 100 Mbps, mantendo o restante do perfil igual. O painel sozinho não identifica a origem de um rastro.
+
+Em um ensaio sintético de 48 quadros a 1080p60 com x265, aumentar o alvo de 60 para 100 Mbps reduziu o erro médio de borda na folhagem animada de 25,471 para 17,282 (32,2%). Na textura parada os erros foram 0,394 e 0,217. Ainda a 100 Mbps, o erro de luminância nas posições deixadas pelas folhas foi 17,871 quando havia mistura com o quadro anterior na origem, contra 4,724 no controle limpo. As medidas descrevem essas sequências geradas em software. A magnitude da diferença no PS5 e na Mi Box exige captura no equipamento. [Método de reprodução](estudo-imagem/metodo.txt) · [Dados por cenário](estudo-imagem/result.csv) · [Comparação visual](estudo-imagem/comparacao.svg)
+
 ## Origem e escopo
 
 As metas de 60 FPS, os ensaios do sincronizador e os critérios para preservar a imagem estão no [plano de suavidade remota](remote-smoothness.md).

@@ -654,9 +654,12 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		fun format(id: Int, vararg args: Any) = String.format(Locale.ROOT, getString(id), *args)
 		binding.statsTextView.text = listOfNotNull(
 			format(R.string.stream_stats_requested, profile.width, profile.height, profile.maxFPS, profile.bitrate / 1000),
-			if(stats.outputWidth > 0 && stats.outputHeight > 0)
-				format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
-			else format(R.string.stream_stats_actual_unknown, fps),
+			when {
+				stats.outputWidth <= 0 || stats.outputHeight <= 0 -> format(R.string.stream_stats_actual_unknown, fps)
+				stats.outputWidth < profile.width || stats.outputHeight < profile.height ->
+					format(R.string.stream_stats_actual_reduced, stats.outputWidth, stats.outputHeight, fps)
+				else -> format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
+			},
 			if(shownFps != null) format(R.string.stream_stats_shader_draws, shownFps) else null,
 			@Suppress("DEPRECATION")
 			windowManager.defaultDisplay.mode.let { mode ->

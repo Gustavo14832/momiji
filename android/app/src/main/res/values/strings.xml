@@ -238,6 +238,7 @@
     <string name="away_sharp_bitrate_option">%1$d Mbps</string>
     <string name="stream_stats_requested">Solicitado: %1$d×%2$d a %3$d fps · %4$d Mbps</string>
     <string name="stream_stats_actual">Decodificador: %1$d×%2$d · saída de %3$.1f fps</string>
+    <string name="stream_stats_actual_reduced">Decodificador: %1$d×%2$d (abaixo do solicitado) · saída de %3$.1f fps</string>
     <string name="stream_stats_actual_unknown">Decodificador: aguardando formato de saída · saída de %1$.1f fps</string>
     <string name="stream_stats_recovery">FEC: %1$d recuperados / %2$d falhas · substituições de referência %3$d · rejeitados pelo decodificador %4$d (sessão)</string>
     <string name="stream_stats_display">Modo HDMI/tela: %1$d×%2$d · %3$.2f Hz</string>
