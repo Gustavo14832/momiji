@@ -82,14 +82,15 @@ CHIAKI_EXPORT void chiaki_log(ChiakiLog *log, ChiakiLogLevel level, const char *
 	if(written < 0)
 		return;
 
-	if(written >= sizeof(buf))
+	if((size_t)written >= sizeof(buf))
 	{
-		msg = malloc(written + 1);
+		size_t capacity = (size_t)written + 1;
+		msg = malloc(capacity);
 		if(!msg)
 			return;
 
 		va_start(args, fmt);
-		written = vsnprintf(msg, written + 1, fmt, args);
+		written = vsnprintf(msg, capacity, fmt, args);
 		va_end(args);
 
 		if(written < 0)

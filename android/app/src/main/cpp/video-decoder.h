@@ -7,6 +7,7 @@
 
 #include <chiaki/log.h>
 #include <chiaki/thread.h>
+#include "recovery-timing.h"
 
 typedef struct AMediaCodec AMediaCodec;
 typedef struct ANativeWindow ANativeWindow;
@@ -17,6 +18,9 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct android_chiaki_video_decoder_t {
   ChiakiLog *log;
   ChiakiMutex codec_mutex;
+  // Protects queue timestamps, the timing window and visible dimensions.
+  // Never held while waiting for a MediaCodec buffer.
+  ChiakiMutex stats_mutex;
   AMediaCodec *codec;
   ANativeWindow *window;
   uint64_t timestamp_cur;
@@ -29,6 +33,8 @@ typedef struct android_chiaki_video_decoder_t {
   // When each input was queued, by timestamp, for measuring how long the
   // decoder takes
   uint64_t queued_us[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
+  uint64_t queued_pts[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
+  MomijiTimingWindow output_timing;
   uint64_t latency_sum_us;
   uint64_t latency_max_us;
   uint32_t latency_count;
@@ -37,9 +43,9 @@ typedef struct android_chiaki_video_decoder_t {
   uint64_t stats_sum_us;
   uint64_t stats_max_us;
   uint32_t stats_count;
+  uint32_t output_width, output_height;
   // Read from other threads with __atomic_load_n
   uint32_t frames_rendered;
-  uint32_t output_width, output_height;
   uint32_t stats_latency_avg_us;
   uint32_t stats_latency_max_us;
 
@@ -56,7 +62,7 @@ android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder,
                                   ChiakiLog *log, int32_t target_width,
                                   int32_t target_height, ChiakiCodec codec);
 void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder);
-void android_chiaki_video_decoder_set_surface(
+ChiakiErrorCode android_chiaki_video_decoder_set_surface(
     AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface);
 bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size,
                                                int32_t frames_lost,

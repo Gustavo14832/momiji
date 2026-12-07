@@ -8,11 +8,18 @@
 #define FEEDBACK_HISTORY_BUFFER_SIZE 0x10
 
 static void *feedback_sender_thread_func(void *user);
+static bool controller_state_equals_for_feedback_history(ChiakiControllerState *a, ChiakiControllerState *b);
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion)
 {
 	feedback_sender->log = takion->log;
 	feedback_sender->takion = takion;
+	feedback_sender->should_stop = false;
+	feedback_sender->controller_state_changed = false;
+	feedback_sender->pending_history_count = 0;
+	feedback_sender->history_coalesced = 0;
+	feedback_sender->state_send_errors = 0;
+	feedback_sender->history_send_errors = 0;
 
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state_prev);
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state);
@@ -55,6 +62,7 @@ CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_se
 	chiaki_mutex_unlock(&feedback_sender->state_mutex);
 	chiaki_cond_signal(&feedback_sender->state_cond);
 	chiaki_thread_join(&feedback_sender->thread, NULL);
+	CHIAKI_LOGI(feedback_sender->log, "Feedback Sender: history queue coalesced=%llu, state send errors=%llu, history send errors=%llu", (unsigned long long)feedback_sender->history_coalesced, (unsigned long long)feedback_sender->state_send_errors, (unsigned long long)feedback_sender->history_send_errors);
 	chiaki_cond_fini(&feedback_sender->state_cond);
 	chiaki_mutex_fini(&feedback_sender->state_mutex);
 	chiaki_feedback_history_buffer_fini(&feedback_sender->history_buf);
@@ -72,6 +80,17 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(Chiaki
 		return CHIAKI_ERR_SUCCESS;
 	}
 
+	// Preserve short button/touch transitions even if several arrive before a send.
+	if(!controller_state_equals_for_feedback_history(&feedback_sender->controller_state, state))
+	{
+		if(feedback_sender->pending_history_count < CHIAKI_FEEDBACK_PENDING_HISTORY)
+			feedback_sender->pending_history[feedback_sender->pending_history_count++] = *state;
+		else
+		{
+			feedback_sender->pending_history[CHIAKI_FEEDBACK_PENDING_HISTORY - 1] = *state;
+			feedback_sender->history_coalesced++;
+		}
+	}
 	feedback_sender->controller_state = *state;
 	feedback_sender->controller_state_changed = true;
 
@@ -103,28 +122,31 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 	return true;
 }
 
-static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender)
+static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *current)
 {
 	ChiakiFeedbackState state;
-	state.left_x = feedback_sender->controller_state.left_x;
-	state.left_y = feedback_sender->controller_state.left_y;
-	state.right_x = feedback_sender->controller_state.right_x;
-	state.right_y = feedback_sender->controller_state.right_y;
-	state.gyro_x = feedback_sender->controller_state.gyro_x;
-	state.gyro_y = feedback_sender->controller_state.gyro_y;
-	state.gyro_z = feedback_sender->controller_state.gyro_z;
-	state.accel_x = feedback_sender->controller_state.accel_x;
-	state.accel_y = feedback_sender->controller_state.accel_y;
-	state.accel_z = feedback_sender->controller_state.accel_z;
+	state.left_x = current->left_x;
+	state.left_y = current->left_y;
+	state.right_x = current->right_x;
+	state.right_y = current->right_y;
+	state.gyro_x = current->gyro_x;
+	state.gyro_y = current->gyro_y;
+	state.gyro_z = current->gyro_z;
+	state.accel_x = current->accel_x;
+	state.accel_y = current->accel_y;
+	state.accel_z = current->accel_z;
 
-	state.orient_x = feedback_sender->controller_state.orient_x;
-	state.orient_y = feedback_sender->controller_state.orient_y;
-	state.orient_z = feedback_sender->controller_state.orient_z;
-	state.orient_w = feedback_sender->controller_state.orient_w;
+	state.orient_x = current->orient_x;
+	state.orient_y = current->orient_y;
+	state.orient_z = current->orient_z;
+	state.orient_w = current->orient_w;
 
 	ChiakiErrorCode err = chiaki_takion_send_feedback_state(feedback_sender->takion, feedback_sender->state_seq_num++, &state);
 	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		feedback_sender->state_send_errors++;
 		CHIAKI_LOGE(feedback_sender->log, "FeedbackSender failed to send Feedback State");
+	}
 }
 
 static bool controller_state_equals_for_feedback_history(ChiakiControllerState *a, ChiakiControllerState *b)
@@ -157,13 +179,15 @@ static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_s
 
 	//CHIAKI_LOGD(feedback_sender->log, "Feedback History:");
 	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
-	chiaki_takion_send_feedback_history(feedback_sender->takion, feedback_sender->history_seq_num++, buf, buf_size);
+	err = chiaki_takion_send_feedback_history(feedback_sender->takion, feedback_sender->history_seq_num++, buf, buf_size);
+	if(err != CHIAKI_ERR_SUCCESS) {
+		feedback_sender->history_send_errors++;
+		CHIAKI_LOGW(feedback_sender->log, "Feedback Sender failed to send history: %s", chiaki_error_string(err));
+	}
 }
 
-static void feedback_sender_send_history(ChiakiFeedbackSender *feedback_sender)
+static void feedback_sender_send_history(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state_prev, const ChiakiControllerState *state_now)
 {
-	ChiakiControllerState *state_prev = &feedback_sender->controller_state_prev;
-	ChiakiControllerState *state_now = &feedback_sender->controller_state;
 	uint64_t buttons_prev = state_prev->buttons;
 	uint64_t buttons_now = state_now->buttons;
 	for(uint8_t i=0; i<CHIAKI_CONTROLLER_BUTTONS_COUNT; i++)
@@ -263,28 +287,25 @@ static void *feedback_sender_thread_func(void *user)
 		if(feedback_sender->should_stop)
 			break;
 
-		bool send_feedback_state = true;
-		bool send_feedback_history = false;
-
-		if(feedback_sender->controller_state_changed)
+		bool send_feedback_state = !feedback_sender->controller_state_changed ||
+			!controller_state_equals_for_feedback_state(&feedback_sender->controller_state, &feedback_sender->controller_state_prev);
+		ChiakiControllerState latest = feedback_sender->controller_state;
+		ChiakiControllerState history[CHIAKI_FEEDBACK_PENDING_HISTORY];
+		size_t count = feedback_sender->pending_history_count;
+		for(size_t i = 0; i < count; ++i) history[i] = feedback_sender->pending_history[i];
+		feedback_sender->pending_history_count = 0;
+		feedback_sender->controller_state_changed = false;
+		// Sending must not hold up controller input producers.
+		chiaki_mutex_unlock(&feedback_sender->state_mutex);
+		if(send_feedback_state) feedback_sender_send_state(feedback_sender, &latest);
+		ChiakiControllerState previous = feedback_sender->controller_state_prev;
+		for(size_t i = 0; i < count; ++i)
 		{
-			// TODO: FEEDBACK_STATE_TIMEOUT_MIN_MS
-			feedback_sender->controller_state_changed = false;
-
-			// don't need to send feedback state if nothing relevant changed
-			if(controller_state_equals_for_feedback_state(&feedback_sender->controller_state, &feedback_sender->controller_state_prev))
-				send_feedback_state = false;
-
-			send_feedback_history = !controller_state_equals_for_feedback_history(&feedback_sender->controller_state, &feedback_sender->controller_state_prev);
-		} // else: timeout
-
-		if(send_feedback_state)
-			feedback_sender_send_state(feedback_sender);
-
-		if(send_feedback_history)
-			feedback_sender_send_history(feedback_sender);
-
-		feedback_sender->controller_state_prev = feedback_sender->controller_state;
+			feedback_sender_send_history(feedback_sender, &previous, &history[i]);
+			previous = history[i];
+		}
+		feedback_sender->controller_state_prev = latest;
+		chiaki_mutex_lock(&feedback_sender->state_mutex);
 	}
 
 	chiaki_mutex_unlock(&feedback_sender->state_mutex);

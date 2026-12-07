@@ -36,7 +36,5 @@ add_library(twilight-vulkan SHARED
 set_property(TARGET twilight-vulkan PROPERTY CXX_STANDARD 17)
 target_link_libraries(twilight-vulkan "${ANDROID_LIB_LOG}" "${ANDROID_LIB_ANDROID}" "${ANDROID_LIB_DL}")
 
-add_subdirectory(src/main/cpp/oboe)
-# The pinned oboe version uses assert() in its resampler without including <cassert>, which newer NDKs reject
-target_compile_options(oboe PRIVATE -include cassert)
+include("${CMAKE_CURRENT_LIST_DIR}/oboe.cmake")
 target_link_libraries(chiaki-jni oboe)

@@ -82,18 +82,29 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 		return;
 	}
 
+	if(!packet->is_haptics)
+		__atomic_fetch_add(&audio_receiver->session->stream_connection.audio_bytes_received,
+			packet->data_size, __ATOMIC_RELAXED);
+
 	if(packet->frame_index > (1 << 15))
 		audio_receiver->frame_index_startup = false;
 
 	for(size_t i = 0; i < source_units_count + fec_units_count; i++)
 	{
+		// Redundancies refer to earlier frames: deliver them before the current
+		// sources, so the monotonic sequence filter can still recover a gap.
+		// Haptics keeps its original source-first ordering.
+		size_t unit_index = i;
+		if(!packet->is_haptics)
+			unit_index = i < fec_units_count ? source_units_count + i : i - fec_units_count;
+
 		ChiakiSeqNum16 frame_index;
-		if(i < source_units_count)
-			frame_index = packet->frame_index + i;
+		if(unit_index < source_units_count)
+			frame_index = packet->frame_index + unit_index;
 		else
 		{
 			// fec
-			size_t fec_index = i - source_units_count;
+			size_t fec_index = unit_index - source_units_count;
 
 			// first packets will contain the same frame multiple times, ignore those
 			if(audio_receiver->frame_index_startup && packet->frame_index + fec_index < fec_units_count + 1)
@@ -102,7 +113,7 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 			frame_index = packet->frame_index - fec_units_count + fec_index;
 		}
 
-		chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * i, unit_size);
+		chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * unit_index, unit_size);
 	}
 
 	if(audio_receiver->packet_stats)
@@ -120,7 +131,11 @@ static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, Chi
 	if(is_haptics && audio_receiver->session->haptics_sink.frame_cb)
 		audio_receiver->session->haptics_sink.frame_cb(buf, buf_size, audio_receiver->session->haptics_sink.user);
 	else if(!is_haptics && audio_receiver->session->audio_sink.frame_cb)
+	{
+		__atomic_fetch_add(&audio_receiver->session->stream_connection.audio_bytes_delivered,
+			buf_size, __ATOMIC_RELAXED);
 		audio_receiver->session->audio_sink.frame_cb(buf, buf_size, audio_receiver->session->audio_sink.user);
+	}
 
 beach:
 	chiaki_mutex_unlock(&audio_receiver->mutex);

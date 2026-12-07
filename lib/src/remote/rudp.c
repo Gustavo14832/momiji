@@ -61,6 +61,8 @@ CHIAKI_EXPORT RudpInstance *chiaki_rudp_init(chiaki_socket_t *sock, ChiakiLog *l
         CHIAKI_LOGE(rudp->log, "Rudp failed initializing, failed creating send buffer");
         goto cleanup_stop_pipe;
     }
+    // Successful initialization transfers the control socket to RUDP.
+    *sock = CHIAKI_INVALID_SOCKET;
     return rudp;
 
 cleanup_stop_pipe:
@@ -380,8 +382,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_send_raw(RudpInstance *rudp, uint8_t *
     {
         return CHIAKI_ERR_DISCONNECTED;
     }
-    CHIAKI_LOGV(rudp->log, "Sending Message:");
-    chiaki_log_hexdump(rudp->log, CHIAKI_LOG_VERBOSE, buf, buf_size);
 	int sent = send(rudp->sock, (CHIAKI_SOCKET_BUF_TYPE) buf, buf_size, 0);
 	if(sent < 0)
 	{
@@ -412,8 +412,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_select_recv(RudpInstance *rudp, size_t
 			CHIAKI_LOGE(rudp->log, "Rudp recv returned less than the required 8 byte RUDP header");
 		return CHIAKI_ERR_NETWORK;
 	}
-    CHIAKI_LOGV(rudp->log, "Receiving message:");
-    chiaki_log_hexdump(rudp->log, CHIAKI_LOG_VERBOSE, buf, received_sz);
 
     err = chiaki_rudp_message_parse(buf, received_sz, message);
     
@@ -432,8 +430,6 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_recv_only(RudpInstance *rudp, size_t b
 			CHIAKI_LOGE(rudp->log, "Rudp recv returned less than the required 8 byte RUDP header");
 		return CHIAKI_ERR_NETWORK;
 	}
-    CHIAKI_LOGV(rudp->log, "Receiving message:");
-    chiaki_log_hexdump(rudp->log, CHIAKI_LOG_VERBOSE, buf, received_sz);
 
     ChiakiErrorCode err = chiaki_rudp_message_parse(buf, received_sz, message);
 
@@ -593,9 +589,6 @@ CHIAKI_EXPORT void chiaki_rudp_print_message(RudpInstance *rudp, RudpMessage *me
     CHIAKI_LOGI(rudp->log, "Rudp Message Subtype: 0x%02x", message->subtype);
     CHIAKI_LOGI(rudp->log, "Rudp Message Size: %02x", message->size);
     CHIAKI_LOGI(rudp->log, "Rudp Message Data Size: %zu", message->data_size);
-    CHIAKI_LOGI(rudp->log, "-----Rudp Message Data ---");
-    if(message->data)
-        chiaki_log_hexdump(rudp->log, CHIAKI_LOG_INFO, message->data, message->data_size);
     CHIAKI_LOGI(rudp->log, "Rudp Message Remote Counter: %u", message->remote_counter);
     if(message->subMessage)
         chiaki_rudp_print_message(rudp, message->subMessage);

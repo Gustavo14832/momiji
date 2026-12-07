@@ -53,6 +53,15 @@
             app:summary="@string/preferences_dualsense_enabled_summary"
             app:icon="@drawable/ic_rumble" />
 
+        <!-- Optional AAudio session for an external equalizer such as XEQ.
+             Effects may add latency; the user can disable this without altering
+             the low-latency playback and codec configuration. -->
+        <SwitchPreference
+            app:key="audio_external_effects_xeq"
+            app:title="@string/preferences_audio_xeq_title"
+            app:summary="@string/preferences_audio_xeq_summary"
+            app:icon="@drawable/ic_headset" />
+
         <SwitchPreference
             app:key="@string/preferences_controller_headphones_key"
             app:title="@string/preferences_controller_headphones_title"

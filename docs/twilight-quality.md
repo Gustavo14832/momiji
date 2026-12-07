@@ -3,7 +3,7 @@
 This branch prioritizes a faithful 1080p60 PS5 stream over the internet. It does not include an APK. The PS5 controls its encoder, resolution adaptation and achieved bitrate; a requested bitrate is not a guaranteed bitrate. No post-filter can restore details discarded by the encoder.
 
 ## Implemented
-- New default remote preset: Sharp (1080p60, requests 25 Mbps on PS5); explicit existing preferences are respected. Remote Sharp can request 15/25/40/50/60/80/100 Mbps independently of LAN.
+- Remote Sharp on Twilight defaults to 1080p60, direct HEVC output and a 100 Mbps request on PS5; explicit existing preferences are respected. Remote Sharp can request 15/25/40/50/60/80/100 Mbps independently of LAN.
 - Amlogic HEVC skips low-latency hints by default, even if the decoder would accept them. AVC and other HEVC components retain their original fast path; the size hint and plain fallback remain available.
 - Do not feed oversize access units as separate complete pictures; propagate codec enqueue errors, reject invalid buffers, and join the decoder worker before deletion.
 - Wait for sufficient data/FEC or the next frame, not merely the highest UDP unit index. Avoid writes to compacted frame buffers; count genuine late packets separately from recovered data.

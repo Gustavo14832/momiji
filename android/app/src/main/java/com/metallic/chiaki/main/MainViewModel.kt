@@ -74,13 +74,22 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	private fun startLocalSearch()
 	{
 		localSearch?.dispose()
+		if(!discoveryManager.active) {
+			localSearch = null
+			localSearchDone.onNext(true)
+			return
+		}
 		localSearchDone.onNext(false)
 		localSearch = Observable.timer(LOCAL_SEARCH_MS, TimeUnit.MILLISECONDS)
 			.subscribe { localSearchDone.onNext(true) }
 			.addTo(disposable)
 	}
 	private var psnRefresh: Disposable? = null
-	private var psnRefreshedAtMs: Long? = null
+	private val consoleRefresh = PsnConsoleRefresh(PSN_REFRESH_INTERVAL_MS)
+	private val _psnLoading = MutableLiveData(false)
+	val psnLoading: LiveData<Boolean> get() = _psnLoading
+	private val _psnListFailed = MutableLiveData(false)
+	val psnListFailed: LiveData<Boolean> get() = _psnListFailed
 
 	private val _psnSignInExpired = MutableLiveData(false)
 	/** PSN wants a new sign-in for playing away from home */
@@ -103,6 +112,11 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	init
 	{
 		startLocalSearch()
+		discoveryManager.discoveryActive.distinctUntilChanged()
+			.observeOn(AndroidSchedulers.mainThread()).subscribe { active ->
+				if(!active) seenHere.clear()
+				startLocalSearch()
+			}.addTo(disposable)
 		try
 		{
 			connectivityManager?.registerDefaultNetworkCallback(networkCallback)
@@ -146,7 +160,11 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			database.manualHostDao().getAll().toObservable(),
 			database.registeredHostDao().getAll().toObservable(),
 			discoveryManager.discoveredHosts,
-			Observables.combineLatest(psnDevices, localSearchDone, Observable.interval(0, PSN_RECHECK_SECONDS, TimeUnit.SECONDS))
+			Observables.combineLatest(psnDevices, localSearchDone,
+				discoveryManager.discoveryActive.distinctUntilChanged().switchMap { active ->
+					if(active) Observable.interval(0, PSN_RECHECK_SECONDS, TimeUnit.SECONDS)
+					else Observable.just(0L)
+				})
 				{ devices, done, _ -> if(done) devices else Optional.empty() },
 			consoleNamesChanged)
 			{ manualHosts, registeredHosts, discoveredHosts, psnDevices, _ ->
@@ -194,7 +212,7 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	 */
 	private fun psnDisplayHosts(registeredHosts: List<RegisteredHost>, devices: List<HolepunchDevice>, now: Long): List<PsnDisplayHost>
 	{
-		val local = onLocalNetwork()
+		val local = discoveryManager.active && onLocalNetwork()
 		fun seen(key: String) = local && seenHere[key]?.let { now - it < SEEN_HERE_MS } == true
 		// Registering again adds another registration of the same console
 		val registered = registeredHosts.sortedByDescending { it.id }.distinctBy { it.serverMac }
@@ -216,34 +234,52 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 	 * Lists the consoles of the PSN account again, unless that was just done.
 	 * Listing them also shows whether Remote Play is on for each.
 	 */
-	fun refreshPsnConsoles()
+	fun refreshPsnConsoles(force: Boolean = false)
 	{
-		if(!psnAccount.isSignedIn)
+		val revision = psnAccount.selectionRevision
+		if(consoleRefresh.select(revision))
 		{
 			psnRefresh?.dispose()
-			psnRefreshedAtMs = null
+			psnRefresh = null
+			_psnLoading.value = false
+			_psnListFailed.value = false
+			psnDevices.onNext(Optional.empty())
+			_psnSignInExpired.value = false
+		}
+		if(!psnAccount.isSignedIn)
+		{
+			consoleRefresh.invalidate()
+			psnRefresh?.dispose()
+			psnRefresh = null
+			_psnLoading.value = false
+			_psnListFailed.value = false
 			psnDevices.onNext(Optional.empty())
 			return
 		}
-		if(psnRefresh?.isDisposed == false)
-			return
-		val refreshedAt = psnRefreshedAtMs
-		if(refreshedAt != null && SystemClock.elapsedRealtime() - refreshedAt < PSN_REFRESH_INTERVAL_MS)
-			return
-		psnRefresh = Single.fromCallable { HolepunchDevice.list(psnAccount.accessToken(), true) }
-			.retry(PSN_LIST_RETRIES) { it !is PsnAuth.SignInRejectedException }
+		val generation = consoleRefresh.begin(SystemClock.elapsedRealtime(), force) ?: return
+		_psnLoading.value = true
+		_psnListFailed.value = false
+		psnRefresh = Single.fromCallable { HolepunchDevice.list(psnAccount.accessToken(revision), true) }
+			.retry(PSN_LIST_RETRIES) {
+				psnAccount.selectionRevision == revision &&
+				it !is PsnAuth.SignInRejectedException && it !is PsnAccount.SelectionChangedException
+			}
 			.subscribeOn(Schedulers.io())
 			.observeOn(AndroidSchedulers.mainThread())
 			.subscribe({ devices ->
-				psnRefreshedAtMs = SystemClock.elapsedRealtime()
-				Log.i(TAG, "Consoles on PSN: ${devices.joinToString { "${it.name} (Remote Play ${if(it.remotePlayEnabled) "on" else "off"})" }}")
-				psnDevices.onNext(Optional.of(devices))
+				if(consoleRefresh.finish(generation, psnAccount.selectionRevision, SystemClock.elapsedRealtime())) {
+					_psnLoading.value = false
+					psnDevices.onNext(Optional.of(devices))
+				}
 			}, { error ->
-				Log.e(TAG, "Listing the consoles on PSN failed", error)
-				if(error is PsnAuth.SignInRejectedException)
-				{
-					psnDevices.onNext(Optional.empty())
-					_psnSignInExpired.value = true
+				if(consoleRefresh.finish(generation, psnAccount.selectionRevision, null)) {
+					_psnLoading.value = false
+					_psnListFailed.value = true
+					Log.e(TAG, "Listing the consoles on PSN failed", error)
+					if(error is PsnAuth.SignInRejectedException) {
+						psnDevices.onNext(Optional.empty())
+						_psnSignInExpired.value = true
+					}
 				}
 			})
 			.addTo(disposable)

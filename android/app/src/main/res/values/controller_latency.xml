@@ -1,0 +1,4 @@
+<resources>
+    <string name="controller_immediate_axes_title">Resposta imediata dos analógicos</string>
+    <string name="controller_immediate_axes_summary">Envia movimentos conforme chegam. Se a imagem engasgar durante movimentos rápidos, desative para comparar.</string>
+</resources>

@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
 import com.metallic.chiaki.R
@@ -58,6 +59,7 @@ class Preferences(context: Context)
 
 	companion object
 	{
+		const val IMMEDIATE_JOYSTICK = "stream_immediate_joystick"
 		const val AWAY_HEVC_VULKAN = "stream_away_hevc_vulkan"
 		val resolutionAll = Resolution.values()
 		/** Little data and delay, for a weak network and away from home */
@@ -65,6 +67,7 @@ class Preferences(context: Context)
 		/** A PS4 Pro can't stream much more */
 		private const val SHARP_BITRATE_PS4 = 15000
 		private const val SHARP_BITRATE_PS5 = 25000
+		private const val TWILIGHT_REMOTE_SHARP_BITRATE = 100000
 		// Fidelity first on this TV-box fork; existing explicit choices are preserved.
 		val qualityAwayDefault = Quality.SHARP
 		val awaySharpBitrates = listOf(15000, 25000, 40000, 50000, 60000, 80000, 100000)
@@ -75,12 +78,6 @@ class Preferences(context: Context)
 	}
 
 	internal val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-	private val sharedPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-		when(key)
-		{
-			resolutionKey -> bitrateAutoSubject.onNext(bitrateAuto)
-		}
-	}.also { sharedPreferences.registerOnSharedPreferenceChangeListener(it) }
 
 	private val resources = context.resources
 	private val packageManager = context.packageManager
@@ -92,11 +89,15 @@ class Preferences(context: Context)
 	val isTv = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 			|| packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
 
+	private val isTwilight = Build.DEVICE.equals("twilight", ignoreCase = true)
+	private val remoteSharpBitrateDefault = if(isTwilight) TWILIGHT_REMOTE_SHARP_BITRATE else SHARP_BITRATE_PS5
+	val immediateJoystick get() = sharedPreferences.getBoolean(IMMEDIATE_JOYSTICK, isTwilight)
+
 	private val resolutionDefault = if(isTv) Resolution.RES_1080P else Resolution.RES_720P
 
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)
 	var discoveryEnabled
-		get() = sharedPreferences.getBoolean(discoveryEnabledKey, true)
+		get() = sharedPreferences.getBoolean(discoveryEnabledKey, !isTv)
 		set(value) { sharedPreferences.edit().putBoolean(discoveryEnabledKey, value).apply() }
 
 	val onScreenControlsEnabledKey get() = resources.getString(R.string.preferences_on_screen_controls_enabled_key)
@@ -124,6 +125,12 @@ class Preferences(context: Context)
 	var dualSenseEnabled
 		get() = sharedPreferences.getBoolean(dualSenseEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(dualSenseEnabledKey, value).apply() }
+
+	/** External platform effects for the shared output; default on TV, off on phones. */
+	val externalAudioEffectsKey get() = "audio_external_effects_xeq"
+	var externalAudioEffects
+		get() = sharedPreferences.getBoolean(externalAudioEffectsKey, isTv)
+		set(value) { sharedPreferences.edit().putBoolean(externalAudioEffectsKey, value).apply() }
 
 	val controllerHeadphonesKey get() = resources.getString(R.string.preferences_controller_headphones_key)
 	var controllerHeadphones
@@ -222,9 +229,24 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
-	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
-	private val bitrateAutoSubject by lazy { BehaviorSubject.createDefault(bitrateAuto) }
-	val bitrateAutoObservable: Observable<Int> get() = bitrateAutoSubject
+	// Exact values in chiaki_connect_video_profile_preset (independent of FPS/codec).
+	// Settings must not initialize JNI just to show an automatic bitrate.
+	val bitrateAuto get() = when(resolution) {
+		Resolution.RES_360P -> 2000
+		Resolution.RES_540P -> 6000
+		Resolution.RES_720P -> 10000
+		Resolution.RES_1080P -> 15000
+	}
+	val bitrateAutoObservable: Observable<Int> get() = Observable.create<Int> { emitter ->
+		val serial = emitter.serialize()
+		val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+			if(key == null || key == resolutionKey || key == fpsKey || key == codecKey)
+				serial.onNext(bitrateAuto)
+		}
+		sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+		emitter.setCancellable { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+		serial.onNext(bitrateAuto)
+	}.distinctUntilChanged()
 
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec
@@ -244,7 +266,7 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putString(qualityKey, value.value).apply() }
 
 	/** For playing away from home, where the network is usually slower. Custom has the same values as at home. */
-	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, false)
+	val awayHevcVulkan get() = sharedPreferences.getBoolean(AWAY_HEVC_VULKAN, isTv && !isTwilight)
 
 	val qualityAwayKey get() = "stream_quality_away"
 	var qualityAway: Quality
@@ -253,8 +275,8 @@ class Preferences(context: Context)
 
 	/** Requested PS5 bitrate for the 1080p60 remote Sharp preset, independent of LAN. */
 	var awaySharpBitrate: Int
-		get() = sharedPreferences.getInt("stream_away_sharp_bitrate", SHARP_BITRATE_PS5)
-			.let { if(it in awaySharpBitrates) it else SHARP_BITRATE_PS5 }
+		get() = sharedPreferences.getInt("stream_away_sharp_bitrate", remoteSharpBitrateDefault)
+			.let { if(it in awaySharpBitrates) it else remoteSharpBitrateDefault }
 		set(value) {
 			if(value in awaySharpBitrates)
 				sharedPreferences.edit().putInt("stream_away_sharp_bitrate", value).apply()

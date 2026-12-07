@@ -121,6 +121,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(joystickFocusListener)
 		window.decorView.setOnSystemUiVisibilityChangeListener(this)
 
 		viewModel.onScreenControlsVisible.observe(this, Observer {
@@ -133,7 +135,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 		binding.statsSwitch.isChecked = Preferences(this).streamStatsEnabled
 		binding.statsSwitch.setOnCheckedChangeListener { _, isChecked ->
-			setStatsVisible(isChecked)
+			viewModel.preferences.streamStatsEnabled = isChecked
+			updateStatsVisibility()
 			showOverlay()
 		}
 
@@ -408,12 +411,11 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 		acquireWifiLock()
 		viewModel.session.resume()
-		if(Preferences(this).streamStatsEnabled)
-			setStatsVisible(true)
+		started = true
+		updateStatsVisibility()
 		statsHandler.post(checkBatteryRunnable)
 		startStreamCheck()
 		getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-		started = true
 		updateSecondScreen()
 	}
 
@@ -435,7 +437,12 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 	{
 		if(wifiLock != null)
 			return
-		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+		// Only request a Wi-Fi lock on a Wi-Fi route, never on Ethernet.
+		val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+		val capabilities = cm.getNetworkCapabilities(cm.activeNetwork ?: return) ?: return
+		if(!capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))
+			return
+		val wifiManager = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager ?: return
 		@Suppress("DEPRECATION")
 		val mode = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
 		wifiLock = wifiManager.createWifiLock(mode, "Chiaki:stream").also {
@@ -460,13 +467,13 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		wifiLock?.release()
 		wifiLock = null
 		rumble?.stop()
-		statsHandler.removeCallbacks(updateStatsRunnable)
+		started = false
+		updateStatsVisibility()
 		statsHandler.removeCallbacks(checkBatteryRunnable)
 		stopStreamCheck()
 		viewModel.session.pause()
 		countPlayTime()
 		getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
-		started = false
 		secondScreen?.dismiss()
 		secondScreen = null
 		statsHandler.removeCallbacks(releasePsButtonRunnable)
@@ -584,7 +591,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			binding.overlay.animate().cancel()
 			binding.overlay.isGone = true
 		}
-		binding.statsTextView.isVisible = !isInPictureInPictureMode && Preferences(this).streamStatsEnabled
+		updateStatsVisibility()
 		supportFragmentManager.findFragmentById(R.id.controlsFragment)?.view?.isVisible = !isInPictureInPictureMode
 		binding.streamTouchpadView.isVisible = !isInPictureInPictureMode && Preferences(this).touchscreenTouchpadEnabled
 	}
@@ -603,12 +610,9 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 	}
 
-	/** Shows or hides the statistics, and remembers it for the next streams */
-	private fun setStatsVisible(visible: Boolean)
+	private fun updateStatsVisibility()
 	{
-		Preferences(this).streamStatsEnabled = visible
-		if(binding.statsSwitch.isChecked != visible)
-			binding.statsSwitch.isChecked = visible
+		val visible = started && !isInPictureInPictureMode && binding.statsSwitch.isChecked
 		statsHandler.removeCallbacks(updateStatsRunnable)
 		statsLastFrames = -1
 		binding.statsTextView.isVisible = visible
@@ -629,7 +633,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		val stats = viewModel.session.stats() ?: return
 		val now = SystemClock.elapsedRealtime()
 		// Frames per second from the frames rendered since the last update
-		val fps = if(statsLastFrames >= 0 && now > statsLastTimeMs)
+		val fps = if(statsLastFrames >= 0 && stats.framesRendered >= statsLastFrames && now > statsLastTimeMs)
 			(stats.framesRendered - statsLastFrames) * 1000f / (now - statsLastTimeMs)
 		else
 			0f
@@ -647,19 +651,30 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		fun format(id: Int, vararg args: Any) = String.format(Locale.ROOT, getString(id), *args)
 		binding.statsTextView.text = listOfNotNull(
 			format(R.string.stream_stats_requested, profile.width, profile.height, profile.maxFPS, profile.bitrate / 1000),
-			if(stats.outputWidth > 0 && stats.outputHeight > 0)
-				format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
-			else format(R.string.stream_stats_actual_unknown, fps),
-			if(shownFps != null) String.format(Locale.ROOT, "Shader draws: %.1f fps", shownFps) else null,
+			when {
+				stats.outputWidth <= 0 || stats.outputHeight <= 0 -> format(R.string.stream_stats_actual_unknown, fps)
+				stats.outputWidth < profile.width || stats.outputHeight < profile.height ->
+					format(R.string.stream_stats_actual_reduced, stats.outputWidth, stats.outputHeight, fps)
+				else -> format(R.string.stream_stats_actual, stats.outputWidth, stats.outputHeight, fps)
+			},
+			if(shownFps != null) format(R.string.stream_stats_shader_draws, shownFps) else null,
 			@Suppress("DEPRECATION")
 			windowManager.defaultDisplay.mode.let { mode ->
 				format(R.string.stream_stats_display, mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
 			},
 			vulkanOutput?.timing(),
 			upscalingStats(),
-			format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs),
+			if(stats.pingMs >= 0) format(R.string.stream_stats_network, stats.bitrateMbps, stats.packetLoss * 100f, stats.pingMs) +
+				format(R.string.stream_stats_network_age, stats.decoderTiming.rttAgeUs / 1_000_000.0)
+			else format(R.string.stream_stats_network_unmeasured, stats.bitrateMbps, stats.packetLoss * 100f),
 			format(R.string.stream_stats_recovery, stats.fecRecovered, stats.fecFailed, stats.referenceSubstituted, stats.decoderRejected),
 			format(R.string.stream_stats_decode, stats.decodeMsAverage, stats.decodeMsMax),
+			stats.decoderTiming.let { timing -> if(timing.count > 0)
+				format(R.string.stream_stats_decoder_output, timing.averageUs / 1000.0, timing.p95Us / 1000.0,
+					timing.p99Us / 1000.0, timing.count, timing.sampleAgeUs / 1_000_000.0)
+			else getString(R.string.stream_stats_decoder_no_samples) },
+			if(stats.audioReceivedKbps >= 0) format(R.string.stream_stats_opus_payload,
+				stats.audioReceivedKbps, stats.audioDeliveredKbps) else null,
 			format(R.string.stream_stats_timing, stats.frameGapMsMax, stats.audioBufferMs),
 			thermalStatus()?.let { format(R.string.stream_stats_thermal, thermalStatusText(it)) }
 		).joinToString("\n")
@@ -768,6 +783,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 
 	override fun onDestroy()
 	{
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(joystickFocusListener)
 		super.onDestroy()
 		rumble?.stop()
 		videoRenderer?.release()
@@ -863,9 +880,27 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			})
 	}
 
+	// Android routes non-pointer input through the focused view. Track focus without
+	// moving it, so the controller can still navigate stream controls normally.
+	private var immediateJoystick = false
+	@RequiresApi(Build.VERSION_CODES.R)
+	private fun applyJoystickDispatch(view: View) {
+		val source = if (immediateJoystick) InputDevice.SOURCE_CLASS_JOYSTICK else InputDevice.SOURCE_CLASS_NONE
+		view.requestUnbufferedDispatch(source)
+	}
+
+	private val joystickFocusListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && window.decorView.hasWindowFocus())
+			applyJoystickDispatch(focused ?: window.decorView)
+	}
+
 	override fun onWindowFocusChanged(hasFocus: Boolean)
 	{
 		super.onWindowFocusChanged(hasFocus)
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			immediateJoystick = hasFocus && ::viewModel.isInitialized && viewModel.input.preferences.immediateJoystick
+			applyJoystickDispatch(currentFocus ?: window.decorView)
+		}
 		if(hasFocus)
 		{
 			hideSystemUI()
@@ -964,7 +999,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		val items = listOfNotNull<Pair<String, () -> Unit>>(
 			getString(R.string.action_stream_menu_resume) to {},
 			getString(R.string.button_ps) to { pressPsButton() },
-			getString(if(statsVisible) R.string.action_hide_stats else R.string.action_show_stats) to { setStatsVisible(!statsVisible) },
+			getString(if(statsVisible) R.string.action_hide_stats else R.string.action_show_stats) to { binding.statsSwitch.isChecked = !statsVisible },
 			upscalingEnabled?.let { enabled ->
 				getString(if(enabled) R.string.action_upscaling_off else R.string.action_upscaling_on) to { setUpscalingEnabled(!enabled) }
 			},
@@ -1117,6 +1152,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 							.create()
 						dialogContents = StreamQuitDialog
 						dialog.show()
+						this.dialog = dialog
 					}
 					else
 						finish()
@@ -1138,6 +1174,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = CreateErrorDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 
@@ -1172,6 +1209,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 						.create()
 					dialogContents = PinRequestDialog
 					dialog.show()
+					this.dialog = dialog
 				}
 			}
 			is StreamStatePsnError ->

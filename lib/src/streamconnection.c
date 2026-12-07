@@ -67,6 +67,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->log = session->log;
 	stream_connection->packet_loss_max = packet_loss_max;
 	stream_connection->video_bytes_assembled = 0;
+	stream_connection->audio_bytes_received = 0;
+	stream_connection->audio_bytes_delivered = 0;
 	stream_connection->video_fec_recovered = 0;
 	stream_connection->video_fec_failed = 0;
 	stream_connection->video_ref_substituted = 0;
@@ -1025,7 +1027,8 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
 	}
 	launch_spec_json_size += 1; // we also want the trailing 0
 
-	CHIAKI_LOGV(stream_connection->log, "LaunchSpec: %s", launch_spec_buf.json);
+	CHIAKI_LOGI(stream_connection->log, "Requested video: %ux%u, %u fps, codec=%d, %u kbit/s",
+			launch_spec.width, launch_spec.height, launch_spec.max_fps, (int)launch_spec.codec, launch_spec.bw_kbps_sent);
 
 	uint8_t launch_spec_json_enc[LAUNCH_SPEC_JSON_BUF_SIZE];
 	memset(launch_spec_json_enc, 0, (size_t)launch_spec_json_size);

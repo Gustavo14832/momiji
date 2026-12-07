@@ -12,6 +12,7 @@
 #include <android/looper.h>
 
 #include "shaders_spv.h"
+#include "sdr_color.h"
 
 #define LOG_TAG "VulkanRenderer"
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -695,8 +696,8 @@ void VulkanRenderer::onImageAvailable() {
             ALOGE("Image has no hardware buffer");
             continue;
         }
-        // MediaCodec stamps each image with the frame's presentation time, which is the host's
-        // timestamp for the frame
+        // Momiji currently gives MediaCodec synthetic PTS. Balanced uses display vsync;
+        // these values cannot establish when the PS5 produced the frame.
         ndk_->AImage_getTimestamp(image, &frame->timing.hostPtsNs);
         if (ndk_->AImage_getCropRect(image, &frame->crop) != AMEDIA_OK) {
             frame->crop = {0, 0, 0, 0};
@@ -971,33 +972,28 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     return ok;
 }
 
-std::string VulkanRenderer::cadenceText() {
-    uint64_t pacingSkips, queueDrops;
+VulkanRenderer::CadenceStats VulkanRenderer::cadenceStats() {
+    CadenceStats stats;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        pacingSkips = pacer_.framesSkipped();
-        queueDrops = queueOverflowDrops_;
+        stats.pacingSkips = pacer_.framesSkipped();
+        stats.queueDrops = queueOverflowDrops_;
+        stats.queueDepth = pending_.size();
     }
-    char drops[112];
-    snprintf(drops, sizeof(drops), "Vulkan skips: pacing %" PRIu64 ", queue %" PRIu64, pacingSkips, queueDrops);
-    std::vector<int64_t> samples;
+    stats.supported = hasDisplayTimingExt_;
+    if (!stats.supported) return stats;
+    PresentationIntervals snapshot;
     {
         std::lock_guard<std::mutex> lock(cadenceMutex_);
-        if (!hasDisplayTimingExt_) return std::string(drops) + "\nDisplay timing unavailable";
-        if (presentationIntervals_.size() < 100 || nowNs() - previousPresentation_ > 2000000000LL)
-            return std::string(drops) + "\nWaiting for display timing samples";
-        samples.assign(presentationIntervals_.begin(), presentationIntervals_.end());
+        stats.count = presentationIntervals_.count;
+        if (presentationIntervals_.lastNs > 0) {
+            stats.sampleAgeNs = std::max<int64_t>(0, nowNs() - presentationIntervals_.lastNs);
+        }
+        if (stats.count < 100 || stats.sampleAgeNs > 2'000'000'000LL) return stats;
+        snapshot = presentationIntervals_;
     }
-    std::sort(samples.begin(), samples.end());
-    const size_t count = samples.size();
-    const size_t tail = (count + 99) / 100;
-    double sum = 0;
-    for (size_t i = count - tail; i < count; ++i) sum += samples[i];
-    char line[144];
-    snprintf(line, sizeof(line), "Vulkan display: p95 %.1f ms, p99 %.1f ms, max %.1f ms, 1%% low %.1f fps",
-        samples[(count * 95 + 99) / 100 - 1] / 1e6, samples[(count * 99 + 99) / 100 - 1] / 1e6,
-        samples.back() / 1e6, 1e9 * tail / sum);
-    return std::string(line) + "\n" + drops;
+    stats.intervals = summarizePresentation(snapshot);
+    return stats;
 }
 
 bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_t showVsyncNs, bool ahead,
@@ -1007,7 +1003,7 @@ bool VulkanRenderer::drawFrame(const FramePtr& frame, uint64_t presentId, int64_
         return false;
     }
 
-    ImportedBuffer* imported = importBuffer(frame->buffer);
+    ImportedBuffer* imported = importBuffer(*frame);
     if (!imported || !ensurePipeline()) {
         return false;
     }
@@ -1225,25 +1221,18 @@ void VulkanRenderer::collectPresentTimings() {
     if (!hasDisplayTimingExt_ || !swapchain_) {
         return;
     }
-    uint32_t count = 0;
-    if (vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, nullptr) != VK_SUCCESS || count == 0) {
-        return;
-    }
-    std::vector<VkPastPresentationTimingGOOGLE> timings(count);
-    if (vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, timings.data()) < 0) {
-        return;
-    }
+    // Read one bounded batch per poll, including partial VK_INCOMPLETE results.
+    // The driver returns each reported present once; the next poll consumes any remainder.
+    std::array<VkPastPresentationTimingGOOGLE, 32> timings;
+    uint32_t count = static_cast<uint32_t>(timings.size());
+    VkResult result = vk_.vkGetPastPresentationTimingGOOGLE(device_, swapchain_, &count, timings.data());
+    if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || count == 0) return;
     for (uint32_t i = 0; i < count; i++) {
         const VkPastPresentationTimingGOOGLE& t = timings[i];
 
         {
             std::lock_guard<std::mutex> lock(cadenceMutex_);
-            const auto actual = static_cast<int64_t>(t.actualPresentTime);
-            if (actual > previousPresentation_) {
-                if (previousPresentation_) presentationIntervals_.push_back(actual - previousPresentation_);
-                if (presentationIntervals_.size() > 600) presentationIntervals_.pop_front();
-                previousPresentation_ = actual;
-            }
+            presentationIntervals_.presented(static_cast<int64_t>(t.actualPresentTime));
         }
         // Reports come in present order, so earlier presents still without one never reached
         // the screen: the compositor dropped them
@@ -1561,6 +1550,12 @@ void VulkanRenderer::destroySwapchain() {
     swapchainViews_.clear();
     renderDone_.clear();
     if (swapchain_) {
+        // The next swapchain starts a new series of presentation reports.
+        {
+            std::lock_guard<std::mutex> lock(cadenceMutex_);
+            presentationIntervals_ = {};
+        }
+        pendingPresents_.clear();
         vk_.vkDestroySwapchainKHR(device_, swapchain_, nullptr);
         swapchain_ = VK_NULL_HANDLE;
     }
@@ -1587,7 +1582,7 @@ void VulkanRenderer::applyHdrMetadata() {
     }
 }
 
-bool VulkanRenderer::ensureConversion(const ConversionKey& key) {
+bool VulkanRenderer::ensureConversion(const ConversionKey& key, int32_t dataSpace) {
     if (haveConversion_ && key == conversionKey_) {
         return true;
     }
@@ -1671,8 +1666,8 @@ bool VulkanRenderer::ensureConversion(const ConversionKey& key) {
 
     conversionKey_ = key;
     haveConversion_ = true;
-    ALOGI("YCbCr conversion: external format %" PRIu64 ", format %d, model %d, range %d, filter %d",
-          key.externalFormat, key.format, key.model, key.range, key.filter);
+    ALOGI("YCbCr conversion: external format %" PRIu64 ", format %d, model %d, range %d, filter %d, AImage dataspace 0x%x",
+          key.externalFormat, key.format, key.model, key.range, key.filter, static_cast<unsigned>(dataSpace));
     return true;
 }
 
@@ -1767,12 +1762,25 @@ bool VulkanRenderer::ensurePipeline() {
     return true;
 }
 
-VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(AHardwareBuffer* buffer) {
+VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(const VideoFrame& frame) {
+    AHardwareBuffer* buffer = frame.buffer;
+    int32_t dataSpace = ADATASPACE_UNKNOWN;
+    if (ndk_->AImage_getDataSpace && ndk_->AImage_getDataSpace(frame.image, &dataSpace) != AMEDIA_OK) {
+        dataSpace = ADATASPACE_UNKNOWN;
+    }
+    const VideoColor fallback {config_.colorspace == 0 ? ColorMatrix::Bt601 :
+                               config_.colorspace == 2 ? ColorMatrix::Bt2020 : ColorMatrix::Bt709,
+                               config_.fullRange};
+    const VideoColor color = sampledColor(dataSpace, hdrActive_, fallback);
+    const VkSamplerYcbcrModelConversion model = color.matrix == ColorMatrix::Bt601 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
+                                                color.matrix == ColorMatrix::Bt2020 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
+                                                                                      VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
+    const VkSamplerYcbcrRange range = color.fullRange ? VK_SAMPLER_YCBCR_RANGE_ITU_FULL : VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
     VkAndroidHardwareBufferFormatPropertiesANDROID formatProps {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
     VkAndroidHardwareBufferPropertiesANDROID props {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
     props.pNext = &formatProps;
 
-    // The color model can change with HDR, so the key is checked even for known buffers
+    // A recycled hardware buffer can carry a new color matrix or range.
     auto it = imports_.find(buffer);
     if (it == imports_.end() || !haveConversion_) {
         VkResult result = vk_.vkGetAndroidHardwareBufferPropertiesANDROID(device_, buffer, &props);
@@ -1791,37 +1799,25 @@ VulkanRenderer::ImportedBuffer* VulkanRenderer::importBuffer(AHardwareBuffer* bu
         key.filter = (!key.ycbcr || (formatProps.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT))
                      ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
 
-        // We know how the host encoded the stream, so use that instead of what the buffer
-        // suggests. Sunshine sends HDR as BT.2020.
-        int colorspace = hdrActive_ ? 2 : config_.colorspace;
-        key.model = colorspace == 0 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
-                    colorspace == 2 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
-                                      VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
-        key.range = config_.fullRange ? VK_SAMPLER_YCBCR_RANGE_ITU_FULL : VK_SAMPLER_YCBCR_RANGE_ITU_NARROW;
-        if (!key.ycbcr) {
+        if (key.ycbcr) {
+            key.model = model;
+            key.range = range;
+        } else {
             key.components = {};
         }
 
-        if (!ensureConversion(key)) {
+        if (!ensureConversion(key, dataSpace)) {
             return nullptr;
         }
         // A new conversion drops every import, including this buffer's
         it = imports_.find(buffer);
     }
-    else {
-        const int colorspace = hdrActive_ ? 2 : config_.colorspace;
-        const VkSamplerYcbcrModelConversion model =
-                colorspace == 0 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601 :
-                colorspace == 2 ? VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020 :
-                                  VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
-        if (conversionKey_.ycbcr && conversionKey_.model != model) {
-            ConversionKey key = conversionKey_;
-            key.model = model;
-            if (!ensureConversion(key)) {
-                return nullptr;
-            }
-            it = imports_.find(buffer);
-        }
+    else if (conversionKey_.ycbcr && (conversionKey_.model != model || conversionKey_.range != range)) {
+        ConversionKey key = conversionKey_;
+        key.model = model;
+        key.range = range;
+        if (!ensureConversion(key, dataSpace)) return nullptr;
+        it = imports_.find(buffer);
     }
 
     if (it != imports_.end()) {

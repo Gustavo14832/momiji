@@ -89,13 +89,7 @@ class MainActivity : AppCompatActivity()
 		setContentView(binding.root)
 		binding.root.fitSystemBars()
 
-		title = ""
-		setSupportActionBar(binding.toolbar)
-
-		binding.floatingActionButton.setOnClickListener { showAddConsoleSheet() }
-		binding.emptyDiscoverButton.setOnClickListener { viewModel.discoveryManager.active = true }
-		binding.emptyInternetPlayButton.setOnClickListener { startActivity(SettingsActivity.internetPlayIntent(this)) }
-		binding.emptyHelpButton.setOnClickListener { ConnectionHelp.showConsoleNotFound(this) }
+		title = getString(R.string.tv_home_title)
 
 		viewModel = ViewModelProvider(this, viewModelFactory {
 			MainViewModel(getDatabase(this), Preferences(this), PsnAccount(this), getString(R.string.display_host_main_ps4),
@@ -105,32 +99,38 @@ class MainActivity : AppCompatActivity()
 		val hostsAdapter = DisplayHostRecyclerViewAdapter(this::hostTriggered, this::wakeupHost, this::putInRestMode,
 			this::registerHostAgain, this::removeRegistration, this::editHost, this::deleteHost,
 			this::addToHomeScreen.takeIf { ConsoleShortcuts.canPin(this) }, this::chooseQuality, this::renameConsole)
-		val supportAdapter = SupportFooterAdapter(this::openSupportPage)
-		supportPromptAdapter = SupportPromptAdapter({ answerSupportPrompt(); openSupportPage() }, this::answerSupportPrompt)
-		binding.hostsRecyclerView.adapter = ConcatAdapter(supportPromptAdapter, hostsAdapter, supportAdapter)
+		binding.hostsRecyclerView.adapter = hostsAdapter
+		binding.hostsRecyclerView.itemAnimator = null
 		layoutManager = GridLayoutManager(this, 1)
-		layoutManager.spanSizeLookup = object: GridLayoutManager.SpanSizeLookup()
-		{
-			// The consoles share the columns, the thank-you and the footer take a whole row
-			override fun getSpanSize(position: Int) =
-				if(position - supportPromptAdapter.itemCount in 0 until hostsAdapter.itemCount) 1 else layoutManager.spanCount
-		}
 		binding.hostsRecyclerView.layoutManager = layoutManager
-		updateSpanCount()
-		binding.hostsRecyclerView.addOnScrollListener(object: RecyclerView.OnScrollListener()
-		{
-			override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int)
-			{
-				if(dy > 0)
-					binding.floatingActionButton.shrink()
-				else if(dy < 0)
-					binding.floatingActionButton.extend()
+		binding.hostsRecyclerView.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> updateSpanCount() }
+		binding.navPlay.setOnClickListener {
+			if(hostsAdapter.itemCount == 0) binding.emptyPrimaryButton.requestFocus()
+			else binding.hostsRecyclerView.post {
+				binding.hostsRecyclerView.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
 			}
-		})
+		}
+		binding.navAccount.setOnClickListener { startActivity(SettingsActivity.internetPlayIntent(this)) }
+		binding.navSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+		binding.navLocal.setOnClickListener { viewModel.discoveryManager.active = !(viewModel.discoveryActive.value ?: false) }
+		binding.navSystem.setOnClickListener {
+			try { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+			catch(e: ActivityNotFoundException) { Toast.makeText(this, R.string.tv_system_unavailable, Toast.LENGTH_SHORT).show() }
+		}
+		binding.refreshButton.setOnClickListener { viewModel.checkNetwork(); viewModel.refreshPsnConsoles(force = true) }
+		binding.addConsoleButton.setOnClickListener { showAddConsoleSheet() }
+		binding.emptyPrimaryButton.setOnClickListener {
+			if(viewModel.psnAccount.isSignedIn) viewModel.refreshPsnConsoles(force = true)
+			else startActivity(SettingsActivity.internetPlayIntent(this))
+		}
+		binding.emptyHelpButton.setOnClickListener { ConnectionHelp.showConsoleNotFound(this) }
+		viewModel.psnLoading.observe(this) { updateEmptyInfo() }
+		viewModel.psnListFailed.observe(this) { updateEmptyInfo() }
+		if(savedInstanceState == null) binding.navPlay.requestFocus()
+
 		viewModel.displayHosts.observe(this, Observer {
 			val top = binding.hostsRecyclerView.computeVerticalScrollOffset() == 0
 			hostsAdapter.hosts = it
-			supportAdapter.visible = it.isNotEmpty() && supportUrl.isNotEmpty()
 			if(top)
 				binding.hostsRecyclerView.scrollToPosition(0)
 			updateEmptyInfo()
@@ -170,23 +170,38 @@ class MainActivity : AppCompatActivity()
 
 	private fun updateEmptyInfo()
 	{
-		if(viewModel.displayHosts.value?.isEmpty() ?: true)
-		{
-			binding.emptyInfoLayout.visibility = View.VISIBLE
-			val discoveryActive = viewModel.discoveryActive.value ?: false
-			binding.emptyInfoImageView.setImageResource(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off)
-			binding.emptyInfoTextView.setText(when
-			{
-				!discoveryActive -> R.string.display_hosts_empty_discovery_off_info
-				isVpnActive() -> R.string.display_hosts_empty_vpn_info
-				else -> R.string.display_hosts_empty_discovery_on_info
-			})
-			binding.emptyDiscoverButton.visibility = if(discoveryActive) View.GONE else View.VISIBLE
-			// Registered consoles that aren't here can be played through PSN
-			binding.emptyInternetPlayButton.visibility = if(viewModel.psnAccount.isSignedIn) View.GONE else View.VISIBLE
+		val account = viewModel.psnAccount
+		val signedIn = account.isSignedIn
+		val loading = viewModel.psnLoading.value == true
+		val failed = viewModel.psnListFailed.value == true
+		val count = viewModel.displayHosts.value?.size ?: 0
+		binding.sidebarCaption.text = if(signedIn) account.onlineId?.let { getString(R.string.tv_account_name, it) }
+			?: getString(R.string.tv_account_signed_in) else getString(R.string.tv_account_signed_out)
+		binding.navLocal.setText(if(viewModel.discoveryActive.value == true) R.string.tv_nav_local_on else R.string.tv_nav_local_off)
+		binding.sectionLabel.setText(if(loading) R.string.tv_section_loading else if(count > 0) R.string.tv_section_consoles else R.string.tv_section_away)
+		binding.consoleCount.text = if(count > 0) count.toString() else ""
+		binding.navigationHint.setText(if(count == 0) R.string.tv_hint_empty else R.string.tv_hint_actions)
+		val cm = getSystemService(ConnectivityManager::class.java)
+		val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+		binding.networkText.setText(when {
+			caps == null -> R.string.tv_network_offline
+			caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> R.string.tv_network_vpn
+			caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> R.string.tv_network_ethernet
+			caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> R.string.tv_network_wifi
+			else -> R.string.tv_network_connected
+		})
+		binding.emptyInfoLayout.visibility = if(count == 0) View.VISIBLE else View.GONE
+		val (title, body) = when {
+			!signedIn -> R.string.tv_empty_sign_in_title to R.string.tv_empty_sign_in_body
+			loading -> R.string.tv_empty_loading_title to R.string.tv_empty_loading_body
+			failed -> R.string.tv_empty_error_title to R.string.tv_empty_error_body
+			else -> R.string.tv_empty_ready_title to R.string.tv_empty_ready_body
 		}
-		else
-			binding.emptyInfoLayout.visibility = View.GONE
+		binding.emptyTitleTextView.setText(title)
+		binding.emptyInfoTextView.setText(body)
+		binding.emptyPrimaryButton.setText(if(!signedIn) R.string.tv_empty_sign_in_action else if(loading) R.string.tv_refresh_busy else R.string.tv_refresh)
+		binding.emptyPrimaryButton.isEnabled = !loading
+		binding.refreshButton.isEnabled = !loading
 	}
 
 	private fun isVpnActive(): Boolean
@@ -204,41 +219,25 @@ class MainActivity : AppCompatActivity()
 
 	private fun updateSpanCount()
 	{
-		layoutManager.spanCount = (resources.configuration.screenWidthDp / MIN_CARD_WIDTH_DP).coerceAtLeast(1)
+		if(!::layoutManager.isInitialized) return
+		val widthDp = binding.hostsRecyclerView.width / resources.displayMetrics.density
+		val count = (widthDp / MIN_CARD_WIDTH_DP).toInt().coerceAtLeast(1)
+		if(layoutManager.spanCount != count) layoutManager.spanCount = count
 	}
 
 	private fun showAddConsoleSheet()
 	{
-		val dialog = BottomSheetDialog(this)
-		val sheet = SheetAddConsoleBinding.inflate(layoutInflater)
-		sheet.registerItem.setOnClickListener {
-			dialog.dismiss()
-			showRegistration()
-		}
-		sheet.addManualItem.setOnClickListener {
-			dialog.dismiss()
-			addManualConsole()
-		}
-		dialog.setContentView(sheet.root)
-		dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-		dialog.behavior.skipCollapsed = true
-		dialog.show()
-	}
-
-	private lateinit var supportPromptAdapter: SupportPromptAdapter
-
-	/** After some hours of playing, Momiji asks once for support */
-	private fun updateSupportPrompt()
-	{
-		val preferences = Preferences(this)
-		supportPromptAdapter.visible = supportUrl.isNotEmpty() && !preferences.supportPromptDone
-			&& preferences.playTimeMs >= SupportPromptAdapter.PLAY_TIME_MS
-	}
-
-	private fun answerSupportPrompt()
-	{
-		Preferences(this).supportPromptDone = true
-		supportPromptAdapter.visible = false
+		MaterialAlertDialogBuilder(this)
+			.setTitle(R.string.tv_add_title)
+			.setItems(arrayOf(getString(R.string.tv_add_psn), getString(R.string.tv_add_register), getString(R.string.tv_add_manual))) { _, which ->
+				when(which) {
+					0 -> startActivity(SettingsActivity.internetPlayIntent(this))
+					1 -> showRegistration()
+					2 -> addManualConsole()
+				}
+			}
+			.setNegativeButton(R.string.tv_close, null)
+			.show()
 	}
 
 	private fun openSupportPage()
@@ -257,7 +256,6 @@ class MainActivity : AppCompatActivity()
 	override fun onStart()
 	{
 		super.onStart()
-		updateSupportPrompt()
 		viewModel.checkNetwork()
 		viewModel.discoveryManager.resume()
 		// Also after signing in or out
@@ -328,16 +326,14 @@ class MainActivity : AppCompatActivity()
 	private fun addManualConsole()
 	{
 		Intent(this, EditManualConsoleActivity::class.java).also {
-			it.putRevealExtra(binding.floatingActionButton, binding.rootLayout)
-			startActivity(it, ActivityOptions.makeSceneTransitionAnimation(this).toBundle())
+			startActivity(it)
 		}
 	}
 
 	private fun showRegistration()
 	{
 		Intent(this, RegistActivity::class.java).also {
-			it.putRevealExtra(binding.floatingActionButton, binding.rootLayout)
-			startActivity(it, ActivityOptions.makeSceneTransitionAnimation(this).toBundle())
+			startActivity(it)
 		}
 	}
 
@@ -532,8 +528,21 @@ class MainActivity : AppCompatActivity()
 
 	private fun chooseQuality(host: DisplayHost)
 	{
+		val preferences = viewModel.preferences
+		if(host is PsnDisplayHost) {
+			val choices = Preferences.Quality.values()
+			val titles = choices.map { getString(it.title) }.toTypedArray()
+			MaterialAlertDialogBuilder(this)
+				.setTitle(getString(R.string.quality_console_title, host.name))
+				.setSingleChoiceItems(titles, choices.indexOf(preferences.qualityAway)) { dialog, which ->
+					preferences.qualityAway = choices[which]
+					dialog.dismiss()
+				}
+				.setNegativeButton(R.string.action_connect_cancel_connect, null)
+				.show()
+			return
+		}
 		val registeredHost = host.registeredHost ?: return
-		val preferences = Preferences(this)
 		val current = preferences.consoleQuality(registeredHost.serverMac)
 		// The console's choices: the one in the settings, or a preset
 		val choices = listOf<Preferences.Quality?>(null) + Preferences.Quality.values().filter { it != Preferences.Quality.CUSTOM }

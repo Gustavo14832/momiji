@@ -5,12 +5,15 @@ package com.metallic.chiaki.settings
 import android.content.Context
 import android.content.res.Resources
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Bundle
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import com.metallic.chiaki.R
 import com.metallic.chiaki.common.ControllerProfiles
+import com.metallic.chiaki.common.Preferences
 
 /** The connected controllers, controllers with their own settings, and the default settings */
 class SettingsControllersFragment: PreferenceFragmentCompat(), TitleFragment, InputManager.InputDeviceListener
@@ -80,6 +83,15 @@ class SettingsControllersFragment: PreferenceFragmentCompat(), TitleFragment, In
 			fragment = SettingsControllerFragment::class.java.canonicalName
 			setIcon(R.drawable.ic_settings)
 		})
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			val preferences = Preferences(context)
+			defaultsCategory.addPreference(SwitchPreferenceCompat(context).apply {
+				key = Preferences.IMMEDIATE_JOYSTICK
+				setTitle(R.string.controller_immediate_axes_title)
+				setSummary(R.string.controller_immediate_axes_summary)
+				setDefaultValue(preferences.immediateJoystick)
+			})
+		}
 	}
 
 	private fun controllerPreference(context: Context, descriptor: String, name: String, ownSettings: Boolean) = Preference(context).apply {

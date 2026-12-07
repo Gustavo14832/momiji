@@ -24,6 +24,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_discovery_service_init(ChiakiDiscoveryServi
 {
 	service->log = log;
 	service->options = *options;
+	service->options.send_host = NULL;
 	service->ping_index = 0;
 
 	service->hosts = calloc(service->options.hosts_max, sizeof(ChiakiDiscoveryHost));
@@ -60,14 +61,14 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_discovery_service_init(ChiakiDiscoveryServi
 		if(!service->options.broadcast_addrs)
 		{
 			err = CHIAKI_ERR_MEMORY;
-			goto error_state_mutex;
+			goto error_send_addr;
 		}
 		memcpy(service->options.broadcast_addrs, options->broadcast_addrs, service->options.broadcast_num * sizeof(struct sockaddr_storage));
 	}
 
-	if(service->options.send_host)
+	if(options->send_host)
 	{
-		service->options.send_host = strdup(service->options.send_host);
+		service->options.send_host = strdup(options->send_host);
 		if(!service->options.send_host)
 		{
 			err = CHIAKI_ERR_MEMORY;

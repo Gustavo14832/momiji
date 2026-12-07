@@ -2,4 +2,15 @@
     <string name="away_vulkan_title">HEVC com Vulkan (PS5)</string>
     <string name="away_vulkan_summary">Usa HEVC SDR com apresentação Vulkan ao jogar longe de casa. Se o renderizador falhar, usa a superfície direta.</string>
     <string name="away_vulkan_fallback">Vulkan indisponível · superfície direta</string>
+    <string name="preferences_audio_xeq_title">Equalizador externo (XEQ)</string>
+    <string name="preferences_audio_xeq_summary">Disponibiliza a sessão de áudio para efeitos do Android, como o XEQ. Exige equalizador compatível e pode aumentar o atraso do som. Desative se perceber dessincronia.</string>
+    <string name="vulkan_queue">Fila Vulkan %1$d · pulados %2$d · transbordamentos %3$d</string>
+    <string name="vulkan_timing_unavailable">Tempos de apresentação indisponíveis no driver</string>
+    <string name="vulkan_timing_stale">Último registro de apresentação há %.1f s</string>
+    <string name="vulkan_timing_waiting">Intervalos de apresentação %d/100</string>
+    <string name="vulkan_cadence">Apresentação %1$.2f FPS · média %2$.2f ms · jitter %3$.2f ms · n=%4$d</string>
+    <string name="vulkan_percentiles">P50 %1$.2f · P95 %2$.2f · P99 %3$.2f · máx. %4$.2f ms</string>
+    <string name="vulkan_low">1%% low %.1f FPS</string>
+    <string name="vulkan_tail">P99,9 %1$.2f ms · 0,1%% low %2$.1f FPS</string>
+    <string name="vulkan_tail_waiting" formatted="false">P99,9 e 0,1% low aguardam 1000 intervalos</string>
 </resources>

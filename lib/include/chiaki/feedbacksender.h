@@ -12,6 +12,8 @@
 extern "C" {
 #endif
 
+#define CHIAKI_FEEDBACK_PENDING_HISTORY 64
+
 typedef struct chiaki_feedback_sender_t
 {
 	ChiakiLog *log;
@@ -27,6 +29,11 @@ typedef struct chiaki_feedback_sender_t
 	ChiakiControllerState controller_state_prev;
 	ChiakiControllerState controller_state;
 	bool controller_state_changed;
+	ChiakiControllerState pending_history[CHIAKI_FEEDBACK_PENDING_HISTORY];
+	size_t pending_history_count;
+	uint64_t history_coalesced;
+	uint64_t state_send_errors;
+	uint64_t history_send_errors;
 	ChiakiMutex state_mutex;
 	ChiakiCond state_cond;
 } ChiakiFeedbackSender;

@@ -1,0 +1,148 @@
+name: Audio/XEQ candidate validation
+
+on:
+  push:
+    branches: [feature/audio-xeq-tv-validation]
+  pull_request:
+    branches: [twilight/remote-hevc-vulkan]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep the newest candidate on this branch; avoid redundant dependency downloads.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  host-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run timing, presentation, network, audio and TV resource contracts
+        env:
+          CC: clang
+          CXX: clang++
+        run: scripts/validate-tv-host.sh
+      - name: Prepare Chiaki host dependencies
+        run: |
+          git submodule update --init --depth 1 test/munit third-party/gf-complete third-party/jerasure third-party/nanopb third-party/mbedtls third-party/curl
+          sudo apt-get update
+          sudo apt-get install -y libjson-c-dev libminiupnpc-dev protobuf-compiler python3-venv
+          python3 -m venv "$RUNNER_TEMP/proto-venv"
+          "$RUNNER_TEMP/proto-venv/bin/pip" install 'protobuf==4.25.8'
+      - name: Build and run the Chiaki and PSN queue suites
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/chiaki" -G Ninja \
+            -DCHIAKI_ENABLE_ANDROID=OFF -DCHIAKI_ENABLE_TESTS=ON -DCHIAKI_ENABLE_RUDP=ON \
+            -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF -DCHIAKI_LIB_ENABLE_OPUS=OFF \
+            -DCHIAKI_LIB_ENABLE_MBEDTLS=ON -DCHIAKI_LIB_MBEDTLS_EXTERNAL_PROJECT=ON \
+            -DFETCHCONTENT_SOURCE_DIR_MBEDTLS="$PWD/third-party/mbedtls" \
+            -DPYTHON_EXECUTABLE="$RUNNER_TEMP/proto-venv/bin/python"
+          cmake --build "$RUNNER_TEMP/chiaki" --target chiaki-unit psn-notifications --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/chiaki" --output-on-failure -V -R '^(unit|psn-notifications)$'
+      - name: Exercise JVM account, cookie lifecycle and console identity contracts
+        run: |
+          test/psn-host/run.sh
+          test/console-host/run.sh
+          test/settings-document/run.sh
+
+  android-native-and-kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize Android native dependencies
+        run: |
+          git submodule update --init --depth 1 \
+            android/app/src/main/cpp/oboe \
+            third-party/mbedtls \
+            third-party/json-c \
+            third-party/miniupnp \
+            third-party/curl \
+            third-party/nanopb \
+            third-party/jerasure \
+            third-party/gf-complete
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
+      # The Ubuntu runner already has Android cmdline tools. Avoid the
+      # deprecated setup-android action, which requests removed SDK 'tools'.
+      - name: Install host protobuf compiler and Python generator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler python3-protobuf python3-venv
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/momiji-build-python"
+          "$RUNNER_TEMP/momiji-build-python/bin/python" -m pip install 'protobuf==4.25.8'
+          echo "$RUNNER_TEMP/momiji-build-python/bin" >> "$GITHUB_PATH"
+          protoc --version
+      - name: Install pinned SDK/NDK/CMake toolchain
+        run: |
+          # GitHub runner preinstalls Android SDK, but sdkmanager is not on PATH.
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDK_MANAGER" || SDK_MANAGER="$SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager"
+          test -x "$SDK_MANAGER"
+          yes | "$SDK_MANAGER" --licenses >/dev/null || true
+          "$SDK_MANAGER" --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+      - name: Check SDR color selection against the pinned NDK definitions
+        run: |
+          ndk="$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64"
+          headers="$RUNNER_TEMP/sdr-headers"
+          mkdir -p "$headers/android"
+          cp "$ndk/sysroot/usr/include/android/data_space.h" "$headers/android/"
+          vulkan=android/app/src/main/cpp/vulkan
+          clang++ -std=c++17 -I"$headers" -I"$vulkan" "$vulkan/tests/sdr_color_test.cpp" -o "$RUNNER_TEMP/test-sdr"
+          "$RUNNER_TEMP/test-sdr"
+      - name: Compile Android debug and unsigned release candidates (not a TV update)
+        working-directory: android
+        shell: bash
+        run: |
+          # Retry only Maven Central's transient HTTP 429. Do not mask compilation errors.
+          set -o pipefail
+          mkdir -p app/build/reports/recovery
+          for attempt in 1 2 3; do
+            log="app/build/reports/recovery/gradle-attempt-$attempt.log"
+            if ./gradlew --no-daemon :app:assembleFdroidDebug :app:assembleFdroidRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'repo\.maven\.apache\.org.*(429|Too Many Requests)' "$log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 45))"
+          done
+          exit 1
+      - name: Verify isolated release package and ABI layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          tools="$SDK_ROOT/build-tools/36.0.0"
+          mapfile -t apks < <(find android/app/build/outputs/apk/fdroid/release -maxdepth 1 -name '*.apk' -type f)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          "$tools/aapt" dump badging "$apk" | tee android/app/build/reports/recovery/release-badging.txt
+          python3 scripts/verify-tv-update.py recovery "$apk" --tools "$tools" | tee android/app/build/reports/recovery/release-verification.json
+          sha256sum "$apk" | tee android/app/build/reports/recovery/release-sha256.txt
+      - name: Preserve build logs and isolated candidates
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: momiji-recovery-candidates-not-production
+          path: |
+            android/app/build/outputs/apk/fdroid/debug/*.apk
+            android/app/build/outputs/apk/fdroid/release/*.apk
+            android/app/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7

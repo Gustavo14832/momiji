@@ -90,19 +90,22 @@ private class ChiakiNative
 		@JvmStatic external fun quitReasonIsError(value: Int): Boolean
 		@JvmStatic external fun videoProfilePreset(resolutionPreset: Int, fpsPreset: Int, codec: Codec): ConnectVideoProfile
 		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session,
-			holepunch: Long, psnAccountId: ByteArray?)
+			holepunch: Long, psnAccountId: ByteArray?, externalAudioEffects: Boolean)
 		@JvmStatic external fun sessionFree(ptr: Long)
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
-		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?): Int
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetMotion(ptr: Long, gyroX: Float, gyroY: Float, gyroZ: Float, accelX: Float, accelY: Float, accelZ: Float, timestampUs: Int)
 		@JvmStatic external fun sessionSetAudioDevice(ptr: Long, deviceId: Int)
+		@JvmStatic external fun sessionGetAudioEffectSessionId(ptr: Long): Int
+		@JvmStatic external fun sessionSetAudioMuted(ptr: Long, muted: Boolean)
 		@JvmStatic external fun sessionSetHapticsDevice(ptr: Long, deviceId: Int)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionGotoBed(ptr: Long): Int
 		@JvmStatic external fun sessionGetStats(ptr: Long, stats: FloatArray)
+		@JvmStatic external fun sessionGetDecoderTiming(ptr: Long, values: LongArray)
 		@JvmStatic external fun sessionLogInfo(ptr: Long, text: String)
 		@JvmStatic external fun holepunchListDevices(result: CreateResult, token: String, ps5: Boolean): Array<HolepunchDevice>?
 		@JvmStatic external fun holepunchCreate(token: String, logFile: String?, logVerbose: Boolean): Long
@@ -237,7 +240,10 @@ data class ControllerState constructor(
 		leftY = maxAbs(leftY, o.leftY),
 		rightX = maxAbs(rightX, o.rightX),
 		rightY = maxAbs(rightY, o.rightY),
-		touches = touches.zip(o.touches) { a, b -> if(a.id >= 0) a else b }.toTypedArray(),
+		touches = Array(minOf(touches.size, o.touches.size)) { i ->
+			val first = touches[i]
+			if(first.id >= 0) first else o.touches[i]
+		},
 		gyroX = gyroX,
 		gyroY = gyroY,
 		gyroZ = gyroZ,
@@ -496,15 +502,22 @@ data class StreamStats(
 	val fecRecovered: Long,
 	val fecFailed: Long,
 	val referenceSubstituted: Long,
-	val decoderRejected: Long
+	val decoderRejected: Long,
+	val audioReceivedKbps: Float,
+	val audioDeliveredKbps: Float,
+	val decoderTiming: DecoderTiming
 )
+
+data class DecoderTiming(val averageUs: Long, val p95Us: Long, val p99Us: Long,
+	val maxUs: Long, val count: Long, val sampleAgeUs: Long, val rttAgeUs: Long)
 
 /**
  * @param holepunch a connection through PSN that the session takes over, with its log instead of logFile
  * @param psnAccountId the account id of the PSN sign-in, 8 bytes, for a connection through PSN
  */
 class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
-	holepunch: HolepunchConnection? = null, psnAccountId: ByteArray? = null)
+	holepunch: HolepunchConnection? = null, psnAccountId: ByteArray? = null,
+	externalAudioEffects: Boolean = false)
 {
 	interface EventCallback
 	{
@@ -518,13 +531,13 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 	private val lock = Any()
 	/** Guarded by lock, 0 once freed */
 	private var nativePtr: Long
-	var eventCallback: ((event: Event) -> Unit)? = null
+	@Volatile var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
 	{
 		val holepunchPtr = holepunch?.let { it.takeOver() ?: throw CreateError(ErrorCode(ErrorCode.CANCELED)) } ?: 0L
 		val result = ChiakiNative.CreateResult(0, 0)
-		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this, holepunchPtr, psnAccountId)
+		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this, holepunchPtr, psnAccountId, externalAudioEffects)
 		val errorCode = ErrorCode(result.errorCode)
 		if(!errorCode.isSuccess)
 			throw CreateError(errorCode)
@@ -536,16 +549,24 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 		nativePtr.takeIf { it != 0L }?.let(block)
 	}
 
-	fun start() = ErrorCode(withNative { ChiakiNative.sessionStart(it) } ?: ErrorCode.CANCELED)
-	fun stop() = ErrorCode(withNative { ChiakiNative.sessionStop(it) } ?: ErrorCode.CANCELED)
+	private var started = false
+	fun start() = ErrorCode(withNative {
+		if(started) return@withNative 0
+		ChiakiNative.sessionStart(it).also { result -> if(result == 0) started = true }
+	} ?: ErrorCode.CANCELED)
+	fun stop() = ErrorCode(withNative { if(started) ChiakiNative.sessionStop(it) else 0 } ?: ErrorCode.CANCELED)
 
 	fun dispose()
 	{
 		// Calls that already started finish first, later ones do nothing
-		val ptr = synchronized(lock) { nativePtr.also { nativePtr = 0L } }
-		if(ptr == 0L)
-			return
-		ChiakiNative.sessionJoin(ptr)
+		val (ptr, join) = synchronized(lock) {
+			val result = nativePtr to started
+			nativePtr = 0L
+			started = false
+			result
+		}
+		if(ptr == 0L) return
+		if(join) ChiakiNative.sessionJoin(ptr)
 		ChiakiNative.sessionFree(ptr)
 	}
 
@@ -604,10 +625,14 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 		event(TriggerIntensityEvent(DualSenseIntensity.fromValue(value)))
 	}
 
-	fun setSurface(surface: Surface?)
-	{
-		withNative { ChiakiNative.sessionSetSurface(it, surface) }
-	}
+	/** Positive only after an AAudio effects-compatible output stream starts. */
+	fun audioEffectSessionId(): Int = withNative { ChiakiNative.sessionGetAudioEffectSessionId(it) } ?: 0
+
+	fun setAudioMuted(muted: Boolean) { withNative { ChiakiNative.sessionSetAudioMuted(it, muted) } }
+
+	fun setSurface(surface: Surface?): ErrorCode = ErrorCode(withNative {
+		ChiakiNative.sessionSetSurface(it, surface)
+	} ?: ErrorCode.CANCELED)
 
 	fun setControllerState(controllerState: ControllerState)
 	{
@@ -630,10 +655,11 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean,
 
 	fun getStats(): StreamStats?
 	{
-		val stats = FloatArray(14)
-		withNative { ChiakiNative.sessionGetStats(it, stats) } ?: return null
+		val stats = FloatArray(16)
+		val timing = LongArray(7)
+		withNative { ChiakiNative.sessionGetStats(it, stats); ChiakiNative.sessionGetDecoderTiming(it, timing) } ?: return null
 		return StreamStats(stats[0], stats[1], stats[2], stats[3].toLong(), stats[4], stats[5], stats[6], stats[7],
-			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong())
+			stats[8].toInt(), stats[9].toInt(), stats[10].toLong(), stats[11].toLong(), stats[12].toLong(), stats[13].toLong(), stats[14], stats[15], DecoderTiming(timing[0], timing[1], timing[2], timing[3], timing[4], timing[5], timing[6]))
 	}
 
 	/**

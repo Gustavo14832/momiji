@@ -24,7 +24,7 @@ ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *dec
 	memset(&decoder->audio_header, 0, sizeof(decoder->audio_header));
 	decoder->codec = NULL;
 	decoder->timestamp_cur = 0;
-	decoder->shutting_down = false;
+	__atomic_store_n(&decoder->shutting_down, false, __ATOMIC_RELEASE);
 
 	decoder->cb_user = NULL;
 	decoder->settings_cb = NULL;
@@ -36,7 +36,8 @@ ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *dec
 void android_chiaki_audio_decoder_shutdown_codec(AndroidChiakiAudioDecoder *decoder)
 {
 	chiaki_mutex_lock(&decoder->codec_mutex);
-	decoder->shutting_down = true;
+	if(!decoder->codec) { chiaki_mutex_unlock(&decoder->codec_mutex); return; }
+	__atomic_store_n(&decoder->shutting_down, true, __ATOMIC_RELEASE);
 	ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, SHUTDOWN_INPUT_TIMEOUT_MS * 1000);
 	if(codec_buf_index >= 0)
 	{
@@ -51,7 +52,7 @@ void android_chiaki_audio_decoder_shutdown_codec(AndroidChiakiAudioDecoder *deco
 	AMediaCodec_stop(decoder->codec);
 	AMediaCodec_delete(decoder->codec);
 	decoder->codec = NULL;
-	decoder->shutting_down = false;
+	__atomic_store_n(&decoder->shutting_down, false, __ATOMIC_RELEASE);
 }
 
 void android_chiaki_audio_decoder_fini(AndroidChiakiAudioDecoder *decoder)
@@ -68,6 +69,37 @@ void android_chiaki_audio_decoder_get_sink(AndroidChiakiAudioDecoder *decoder, C
 	sink->frame_cb = android_chiaki_audio_decoder_frame;
 }
 
+// AudioFormat.ENCODING_PCM_16BIT. The string key is available on API 24,
+// before the NDK's AMEDIAFORMAT_KEY_PCM_ENCODING symbol (API 28).
+#define PCM_ENCODING_I16 2
+
+static bool update_output_format(AndroidChiakiAudioDecoder *decoder, int32_t *channels, int32_t *rate)
+{
+	AMediaFormat *format = AMediaCodec_getOutputFormat(decoder->codec);
+	if(!format)
+	{
+		CHIAKI_LOGE(decoder->log, "Audio decoder returned no output format");
+		return false;
+	}
+	int32_t actual_channels = 0, actual_rate = 0, encoding = PCM_ENCODING_I16;
+	AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &actual_channels);
+	AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, &actual_rate);
+	AMediaFormat_getInt32(format, "pcm-encoding", &encoding);
+	AMediaFormat_delete(format);
+	CHIAKI_LOGI(decoder->log, "Audio decoder output: rate=%d channels=%d pcm-encoding=%d",
+		(int)actual_rate, (int)actual_channels, (int)encoding);
+	if(actual_channels <= 0 || actual_rate <= 0 || encoding != PCM_ENCODING_I16)
+	{
+		CHIAKI_LOGE(decoder->log, "Unsupported decoded audio format; discarding its buffers");
+		return false;
+	}
+	if(decoder->settings_cb && (*channels != actual_channels || *rate != actual_rate))
+		decoder->settings_cb(actual_channels, actual_rate, decoder->cb_user);
+	*channels = actual_channels;
+	*rate = actual_rate;
+	return true;
+}
+
 static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 {
 	AndroidChiakiAudioDecoder *decoder = user;
@@ -76,17 +108,22 @@ static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 	if(chiaki_thread_set_current_nice(-16) != CHIAKI_ERR_SUCCESS)
 		CHIAKI_LOGW(decoder->log, "Audio decoder failed to raise its output thread's priority");
 
-	while(1)
+	int32_t channels = 0, rate = 0;
+	bool format_checked = false, pcm_supported = false;
+	while(!__atomic_load_n(&decoder->shutting_down, __ATOMIC_ACQUIRE))
 	{
-		AMediaCodecBufferInfo info;
+		AMediaCodecBufferInfo info = { .offset = 0, .size = -1, .presentationTimeUs = -1, .flags = 0 };
 		ssize_t codec_buf_index = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, OUTPUT_BUFFER_TIMEOUT_MS * 1000);
 		if(codec_buf_index < 0)
 		{
-			if(decoder->shutting_down)
+			if(__atomic_load_n(&decoder->shutting_down, __ATOMIC_ACQUIRE))
 				break;
-			// Try again later, or the output format/buffers changed: keep going. Anything else is an error.
-			if(codec_buf_index != AMEDIACODEC_INFO_TRY_AGAIN_LATER
-				&& codec_buf_index != AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED
+			if(codec_buf_index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED)
+			{
+				pcm_supported = update_output_format(decoder, &channels, &rate);
+				format_checked = true;
+			}
+			else if(codec_buf_index != AMEDIACODEC_INFO_TRY_AGAIN_LATER
 				&& codec_buf_index != AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED)
 			{
 				CHIAKI_LOGE(decoder->log, "Audio Decoder output failed with %d", (int)codec_buf_index);
@@ -94,22 +131,31 @@ static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 			}
 			continue;
 		}
-		if(codec_buf_index >= 0)
+
+		if(decoder->frame_cb && info.size > 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG))
 		{
-			if(decoder->settings_cb)
+			if(!format_checked)
 			{
-				size_t codec_buf_size;
-				uint8_t *codec_buf = AMediaCodec_getOutputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
-				size_t samples_count = info.size / sizeof(int16_t);
-				//CHIAKI_LOGD(decoder->log, "Got %llu samples => %f ms of audio", (unsigned long long)samples_count, 1000.0f * (float)(samples_count / 2) / (float)decoder->audio_header.rate);
-				decoder->frame_cb((int16_t *)codec_buf, samples_count, decoder->cb_user);
+				pcm_supported = update_output_format(decoder, &channels, &rate);
+				format_checked = true;
 			}
-			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)codec_buf_index, false);
-			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
+			if(pcm_supported)
 			{
-				CHIAKI_LOGI(decoder->log, "AMediaCodec for Audio Decoder reported EOS");
-				break;
+				// The NDK returns the payload pointer already offset. BufferInfo.size
+				// is the valid length on every supported API, including API <= 35.
+				uint8_t *data = AMediaCodec_getOutputBuffer(decoder->codec, (size_t)codec_buf_index, NULL);
+				size_t bytes = (size_t)info.size;
+				if(data && bytes % (sizeof(int16_t) * (size_t)channels) == 0)
+					decoder->frame_cb((int16_t *)data, bytes / sizeof(int16_t), decoder->cb_user);
+				else
+					CHIAKI_LOGW(decoder->log, "Discarded incomplete decoded PCM frame");
 			}
+		}
+		AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)codec_buf_index, false);
+		if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
+		{
+			CHIAKI_LOGI(decoder->log, "AMediaCodec for Audio Decoder reported EOS");
+			break;
 		}
 	}
 
@@ -139,22 +185,30 @@ static void android_chiaki_audio_decoder_header(ChiakiAudioHeader *header, void 
 	}
 
 	AMediaFormat *format = AMediaFormat_new();
+	if(!format) { AMediaCodec_delete(decoder->codec); decoder->codec = NULL; goto beach; }
 	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, header->channels);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, header->rate);
-	// AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_PCM_ENCODING)
+	AMediaFormat_setInt32(format, "pcm-encoding", PCM_ENCODING_I16);
 
-	AMediaCodec_configure(decoder->codec, format, NULL, NULL, 0); // TODO: check result
-	AMediaCodec_start(decoder->codec); // TODO: check result
-
+	media_status_t status = AMediaCodec_configure(decoder->codec, format, NULL, NULL, 0);
+	if(status == AMEDIA_OK) status = AMediaCodec_start(decoder->codec);
 	AMediaFormat_delete(format);
+	if(status != AMEDIA_OK) {
+		CHIAKI_LOGE(decoder->log, "Audio decoder initialization failed: %d", (int)status);
+		AMediaCodec_delete(decoder->codec);
+		decoder->codec = NULL;
+		goto beach;
+	}
 
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_audio_decoder_output_thread_func, decoder);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(decoder->log, "Failed to create output thread for AMediaCodec");
+		AMediaCodec_stop(decoder->codec);
 		AMediaCodec_delete(decoder->codec);
 		decoder->codec = NULL;
+		goto beach;
 	}
 
 	uint8_t opus_id_head[0x13];
@@ -185,9 +239,6 @@ static void android_chiaki_audio_decoder_header(ChiakiAudioHeader *header, void 
 						(uint8_t)((pre_roll_ns >> 0x20) & 0xff), (uint8_t)((pre_roll_ns >> 0x28) & 0xff), (uint8_t)((pre_roll_ns >> 0x30) & 0xff), (uint8_t)(pre_roll_ns >> 0x38)};
 	android_chiaki_audio_decoder_frame(csd2, sizeof(csd2), decoder);
 
-	if(decoder->settings_cb)
-		decoder->settings_cb(header->channels, header->rate, decoder->cb_user);
-
 beach:
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 }
@@ -217,10 +268,10 @@ static void android_chiaki_audio_decoder_frame(uint8_t *buf, size_t buf_size, vo
 		size_t codec_buf_size;
 		uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
 		size_t codec_sample_size = buf_size;
-		if(codec_sample_size > codec_buf_size)
-		{
-			CHIAKI_LOGD(decoder->log, "Sample is bigger than audio buffer, splitting");
-			codec_sample_size = codec_buf_size;
+		if(!codec_buf || codec_sample_size > codec_buf_size) {
+			CHIAKI_LOGW(decoder->log, "Audio decoder rejected a complete access unit");
+			AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, 0, decoder->timestamp_cur++, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+			goto beach;
 		}
 		memcpy(codec_buf, buf, codec_sample_size);
 		AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size, decoder->timestamp_cur++, 0); // timestamp just raised by 1 for maximum realtime

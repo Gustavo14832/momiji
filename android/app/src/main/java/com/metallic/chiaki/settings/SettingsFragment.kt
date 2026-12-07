@@ -43,6 +43,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 		preferences.rumbleEnabledKey -> preferences.rumbleEnabled
 		preferences.motionEnabledKey -> preferences.motionEnabled
 		preferences.dualSenseEnabledKey -> preferences.dualSenseEnabled
+		preferences.controllerHeadphonesKey -> preferences.controllerHeadphones
+		preferences.externalAudioEffectsKey -> preferences.externalAudioEffects
 		preferences.homeScreenKey -> preferences.homeScreen
 		preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled
 		preferences.debandingEnabledKey -> preferences.debandingEnabled
@@ -61,6 +63,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 			preferences.rumbleEnabledKey -> preferences.rumbleEnabled = value
 			preferences.motionEnabledKey -> preferences.motionEnabled = value
 			preferences.dualSenseEnabledKey -> preferences.dualSenseEnabled = value
+			preferences.controllerHeadphonesKey -> preferences.controllerHeadphones = value
+			preferences.externalAudioEffectsKey -> preferences.externalAudioEffects = value
 			preferences.homeScreenKey -> preferences.homeScreen = value
 			preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled = value
 			preferences.debandingEnabledKey -> preferences.debandingEnabled = value
@@ -339,7 +343,14 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 			addCategory(Intent.CATEGORY_OPENABLE)
 			type = "application/json"
 		}
-		startActivityForResult(intent, PICK_SETTINGS_JSON_REQUEST)
+		try {
+			startActivityForResult(intent, PICK_SETTINGS_JSON_REQUEST)
+		} catch(error: ActivityNotFoundException) {
+			MaterialAlertDialogBuilder(requireContext())
+				.setMessage(R.string.settings_import_picker_unavailable)
+				.setPositiveButton(android.R.string.ok, null)
+				.show()
+		}
 	}
 
 	override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?)
