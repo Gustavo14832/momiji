@@ -1,7 +1,7 @@
 <resources>
     <string name="preferences_audio_xeq_title">External equalizer (XEQ)</string>
     <string name="preferences_audio_xeq_summary">Allow Android audio effects to access the stream. Requires a compatible equalizer and may add audio latency. Turn off if sound lags behind the picture.</string>
-    <string name="app_name" translatable="false">Momiji TV</string>
+    <string name="app_name" translatable="false">Momiji TV Recovery</string>
     <string name="title_settings">Configurações</string>
     <string name="alert_message_standby_wakeup">O console está no modo de repouso. Deseja ativá-lo e conectar assim que estiver pronto, em vez de conectar agora?</string>
     <string name="alert_message_session_create_error">Não foi possível criar a sessão: %s</string>
