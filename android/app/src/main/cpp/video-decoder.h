@@ -18,6 +18,9 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct android_chiaki_video_decoder_t {
   ChiakiLog *log;
   ChiakiMutex codec_mutex;
+  // Protects queue timestamps, the timing window and visible dimensions.
+  // Never held while waiting for a MediaCodec buffer.
+  ChiakiMutex stats_mutex;
   AMediaCodec *codec;
   ANativeWindow *window;
   uint64_t timestamp_cur;
@@ -31,7 +34,7 @@ typedef struct android_chiaki_video_decoder_t {
   // decoder takes
   uint64_t queued_us[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
   uint64_t queued_pts[ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS];
-  MomijiTimingWindow output_timing; // guarded by codec_mutex
+  MomijiTimingWindow output_timing;
   uint64_t latency_sum_us;
   uint64_t latency_max_us;
   uint32_t latency_count;
@@ -40,9 +43,9 @@ typedef struct android_chiaki_video_decoder_t {
   uint64_t stats_sum_us;
   uint64_t stats_max_us;
   uint32_t stats_count;
+  uint32_t output_width, output_height;
   // Read from other threads with __atomic_load_n
   uint32_t frames_rendered;
-  uint32_t output_width, output_height;
   uint32_t stats_latency_avg_us;
   uint32_t stats_latency_max_us;
 

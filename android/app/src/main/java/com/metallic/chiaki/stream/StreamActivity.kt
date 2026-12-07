@@ -135,7 +135,8 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 		binding.statsSwitch.isChecked = Preferences(this).streamStatsEnabled
 		binding.statsSwitch.setOnCheckedChangeListener { _, isChecked ->
-			setStatsVisible(isChecked)
+			viewModel.preferences.streamStatsEnabled = isChecked
+			updateStatsVisibility()
 			showOverlay()
 		}
 
@@ -410,12 +411,11 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 		acquireWifiLock()
 		viewModel.session.resume()
-		if(Preferences(this).streamStatsEnabled)
-			setStatsVisible(true)
+		started = true
+		updateStatsVisibility()
 		statsHandler.post(checkBatteryRunnable)
 		startStreamCheck()
 		getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-		started = true
 		updateSecondScreen()
 	}
 
@@ -467,13 +467,13 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		wifiLock?.release()
 		wifiLock = null
 		rumble?.stop()
-		statsHandler.removeCallbacks(updateStatsRunnable)
+		started = false
+		updateStatsVisibility()
 		statsHandler.removeCallbacks(checkBatteryRunnable)
 		stopStreamCheck()
 		viewModel.session.pause()
 		countPlayTime()
 		getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
-		started = false
 		secondScreen?.dismiss()
 		secondScreen = null
 		statsHandler.removeCallbacks(releasePsButtonRunnable)
@@ -591,7 +591,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 			binding.overlay.animate().cancel()
 			binding.overlay.isGone = true
 		}
-		binding.statsTextView.isVisible = !isInPictureInPictureMode && Preferences(this).streamStatsEnabled
+		updateStatsVisibility()
 		supportFragmentManager.findFragmentById(R.id.controlsFragment)?.view?.isVisible = !isInPictureInPictureMode
 		binding.streamTouchpadView.isVisible = !isInPictureInPictureMode && Preferences(this).touchscreenTouchpadEnabled
 	}
@@ -610,12 +610,9 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		}
 	}
 
-	/** Shows or hides the statistics, and remembers it for the next streams */
-	private fun setStatsVisible(visible: Boolean)
+	private fun updateStatsVisibility()
 	{
-		Preferences(this).streamStatsEnabled = visible
-		if(binding.statsSwitch.isChecked != visible)
-			binding.statsSwitch.isChecked = visible
+		val visible = started && !isInPictureInPictureMode && binding.statsSwitch.isChecked
 		statsHandler.removeCallbacks(updateStatsRunnable)
 		statsLastFrames = -1
 		binding.statsTextView.isVisible = visible
@@ -1002,7 +999,7 @@ class StreamActivity : AppCompatActivity(), View.OnSystemUiVisibilityChangeListe
 		val items = listOfNotNull<Pair<String, () -> Unit>>(
 			getString(R.string.action_stream_menu_resume) to {},
 			getString(R.string.button_ps) to { pressPsButton() },
-			getString(if(statsVisible) R.string.action_hide_stats else R.string.action_show_stats) to { setStatsVisible(!statsVisible) },
+			getString(if(statsVisible) R.string.action_hide_stats else R.string.action_show_stats) to { binding.statsSwitch.isChecked = !statsVisible },
 			upscalingEnabled?.let { enabled ->
 				getString(if(enabled) R.string.action_upscaling_off else R.string.action_upscaling_on) to { setUpscalingEnabled(!enabled) }
 			},

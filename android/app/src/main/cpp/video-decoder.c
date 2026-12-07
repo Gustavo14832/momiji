@@ -55,7 +55,11 @@ android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder,
   decoder->last_sample_us = 0;
   decoder->gap_max_stats_us = 0;
   decoder->gap_max_log_us = 0;
-  return chiaki_mutex_init(&decoder->codec_mutex, false);
+  ChiakiErrorCode err = chiaki_mutex_init(&decoder->codec_mutex, false);
+  if (err != CHIAKI_ERR_SUCCESS) return err;
+  err = chiaki_mutex_init(&decoder->stats_mutex, false);
+  if (err != CHIAKI_ERR_SUCCESS) chiaki_mutex_fini(&decoder->codec_mutex);
+  return err;
 }
 
 static void kill_decoder(AndroidChiakiVideoDecoder *decoder) {
@@ -73,8 +77,16 @@ static void kill_decoder(AndroidChiakiVideoDecoder *decoder) {
   AMediaCodec_stop(decoder->codec);
   AMediaCodec_delete(decoder->codec);
   decoder->codec = NULL;
+  chiaki_mutex_lock(&decoder->stats_mutex);
+  decoder->output_width = decoder->output_height = 0;
+  memset(&decoder->output_timing, 0, sizeof(decoder->output_timing));
   memset(decoder->queued_us, 0, sizeof(decoder->queued_us));
   memset(decoder->queued_pts, 0, sizeof(decoder->queued_pts));
+  chiaki_mutex_unlock(&decoder->stats_mutex);
+  decoder->latency_sum_us = decoder->latency_max_us = decoder->latency_count = 0;
+  decoder->stats_sum_us = decoder->stats_max_us = decoder->stats_count = 0;
+  __atomic_store_n(&decoder->stats_latency_avg_us, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&decoder->stats_latency_max_us, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&decoder->shutdown_output, false, __ATOMIC_RELEASE);
   chiaki_mutex_unlock(&decoder->codec_mutex);
 }
@@ -85,6 +97,7 @@ void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder) {
     ANativeWindow_release(decoder->window);
     decoder->window = NULL;
   }
+  chiaki_mutex_fini(&decoder->stats_mutex);
   chiaki_mutex_fini(&decoder->codec_mutex);
 }
 
@@ -354,14 +367,18 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size,
     }
     memcpy(codec_buf, buf, codec_sample_size);
     const size_t slot = decoder->timestamp_cur % ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS;
+    chiaki_mutex_lock(&decoder->stats_mutex);
     decoder->queued_pts[slot] = decoder->timestamp_cur;
     decoder->queued_us[slot] = chiaki_time_now_monotonic_us();
+    chiaki_mutex_unlock(&decoder->stats_mutex);
     media_status_t status = AMediaCodec_queueInputBuffer(
         decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size,
         decoder->timestamp_cur++,
         flags); // timestamp just raised by 1 for maximum realtime
     if (status != AMEDIA_OK) {
+      chiaki_mutex_lock(&decoder->stats_mutex);
       decoder->queued_us[slot] = 0;
+      chiaki_mutex_unlock(&decoder->stats_mutex);
       CHIAKI_LOGE(decoder->log, "AMediaCodec_queueInputBuffer() failed: %d",
                   (int)status);
       r = false;
@@ -379,14 +396,14 @@ beach:
 static void track_latency(AndroidChiakiVideoDecoder *decoder,
                           uint64_t timestamp, uint64_t output_us) {
   const size_t slot = timestamp % ANDROID_CHIAKI_VIDEO_DECODER_LATENCY_SLOTS;
-  chiaki_mutex_lock(&decoder->codec_mutex);
+  chiaki_mutex_lock(&decoder->stats_mutex);
   uint64_t queued = decoder->queued_pts[slot] == timestamp ? decoder->queued_us[slot] : 0;
   if (queued) decoder->queued_us[slot] = 0;
   if (queued && output_us >= queued)
     momiji_timing_push(&decoder->output_timing, output_us - queued, output_us);
-  chiaki_mutex_unlock(&decoder->codec_mutex);
-  if (!queued) return;
-  uint64_t latency = chiaki_time_now_monotonic_us() - queued;
+  chiaki_mutex_unlock(&decoder->stats_mutex);
+  if (!queued || output_us < queued) return;
+  uint64_t latency = output_us - queued;
 
   decoder->stats_sum_us += latency;
   if (latency > decoder->stats_max_us)
@@ -419,6 +436,34 @@ static void track_latency(AndroidChiakiVideoDecoder *decoder,
   decoder->latency_count = 0;
 }
 
+static void update_output_dimensions(AndroidChiakiVideoDecoder *decoder, AMediaFormat *format) {
+  int32_t width = 0, height = 0;
+  if (format && AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width) &&
+      AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height) &&
+      width > 0 && height > 0) {
+    // API 28 added the NDK rectangle getter. Older codecs can expose four integers.
+    typedef bool (*get_rect_fn)(AMediaFormat *, const char *, int32_t *, int32_t *, int32_t *, int32_t *);
+    get_rect_fn get_rect = (get_rect_fn)dlsym(RTLD_DEFAULT, "AMediaFormat_getRect");
+    int32_t left, top, right, bottom;
+    bool cropped = (get_rect && get_rect(format, "crop", &left, &top, &right, &bottom)) ||
+        (AMediaFormat_getInt32(format, "crop-left", &left) &&
+         AMediaFormat_getInt32(format, "crop-top", &top) &&
+         AMediaFormat_getInt32(format, "crop-right", &right) &&
+         AMediaFormat_getInt32(format, "crop-bottom", &bottom));
+    if (cropped && left >= 0 && top >= 0 && right >= left && bottom >= top &&
+        right < width && bottom < height) {
+      width = right - left + 1;
+      height = bottom - top + 1;
+    }
+  } else {
+    width = height = 0;
+  }
+  chiaki_mutex_lock(&decoder->stats_mutex);
+  decoder->output_width = (uint32_t)width;
+  decoder->output_height = (uint32_t)height;
+  chiaki_mutex_unlock(&decoder->stats_mutex);
+}
+
 static void *android_chiaki_video_decoder_output_thread_func(void *user) {
   AndroidChiakiVideoDecoder *decoder = user;
 
@@ -448,25 +493,8 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user) {
       }
     } else if (status == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
       AMediaFormat *format = AMediaCodec_getOutputFormat(decoder->codec);
+      update_output_dimensions(decoder, format);
       if (format) {
-        int32_t width = 0, height = 0;
-        int32_t left, right, top, bottom;
-        if (AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width) &&
-            AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height)) {
-          if (AMediaFormat_getInt32(format, "crop-left", &left) &&
-              AMediaFormat_getInt32(format, "crop-right", &right) &&
-              AMediaFormat_getInt32(format, "crop-top", &top) &&
-              AMediaFormat_getInt32(format, "crop-bottom", &bottom) &&
-              left >= 0 && top >= 0 && right >= left && bottom >= top &&
-              right < width && bottom < height) {
-            width = right - left + 1;
-            height = bottom - top + 1;
-          }
-          if (width > 0 && height > 0) {
-            __atomic_store_n(&decoder->output_width, (uint32_t)width, __ATOMIC_RELAXED);
-            __atomic_store_n(&decoder->output_height, (uint32_t)height, __ATOMIC_RELAXED);
-          }
-        }
         CHIAKI_LOGI(decoder->log, "Decoder output format: %s", AMediaFormat_toString(format));
         AMediaFormat_delete(format);
       }

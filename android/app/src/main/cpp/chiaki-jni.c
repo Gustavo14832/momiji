@@ -807,6 +807,9 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 	session->stats_video_us = now;
 	session->stats_video_bytes = bytes;
 	uint64_t measured_at = __atomic_load_n(&session->session.rtt_measured_at_us, __ATOMIC_ACQUIRE);
+	chiaki_mutex_lock(&decoder->stats_mutex);
+	uint32_t width = decoder->output_width, height = decoder->output_height;
+	chiaki_mutex_unlock(&decoder->stats_mutex);
 	jfloat stats[] = {
 		bitrate,
 		received_new + lost_new > 0 ? (jfloat)lost_new / (jfloat)(received_new + lost_new) : 0.0f,
@@ -816,8 +819,8 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj, jlong 
 		(jfloat)(__atomic_load_n(&decoder->stats_latency_max_us, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)(__atomic_exchange_n(&decoder->gap_max_stats_us, 0, __ATOMIC_RELAXED) / 1000.0),
 		(jfloat)android_chiaki_audio_output_buffered_ms(session->audio_output),
-		(jfloat)__atomic_load_n(&decoder->output_width, __ATOMIC_RELAXED),
-		(jfloat)__atomic_load_n(&decoder->output_height, __ATOMIC_RELAXED),
+		(jfloat)width,
+		(jfloat)height,
 		(jfloat)__atomic_load_n(&connection->video_fec_recovered, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_fec_failed, __ATOMIC_RELAXED),
 		(jfloat)__atomic_load_n(&connection->video_ref_substituted, __ATOMIC_RELAXED),
@@ -832,9 +835,9 @@ JNIEXPORT void JNICALL JNI_FCN(sessionGetDecoderTiming)(JNIEnv *env, jobject obj
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	AndroidChiakiVideoDecoder *decoder = &session->video_decoder;
 	MomijiTimingWindow snapshot;
-	chiaki_mutex_lock(&decoder->codec_mutex);
+	chiaki_mutex_lock(&decoder->stats_mutex);
 	snapshot = decoder->output_timing;
-	chiaki_mutex_unlock(&decoder->codec_mutex);
+	chiaki_mutex_unlock(&decoder->stats_mutex);
 	// Sort only on diagnostic reads, not on the decoder's output thread.
 	MomijiTimingSummary t = momiji_timing_summary(&snapshot);
 	uint64_t now = chiaki_time_now_monotonic_us();
@@ -1000,7 +1003,6 @@ typedef struct android_discovery_service_t
 {
 	ChiakiDiscoveryService service;
 	jobject java_service;
-	jclass java_service_class;
 	jmethodID java_service_hosts_updated_meth;
 
 	jclass host_class;
@@ -1059,48 +1061,42 @@ static void android_discovery_service_cb(ChiakiDiscoveryHost *hosts, size_t host
 	(*global_vm)->DetachCurrentThread(global_vm);
 }
 
-static ChiakiErrorCode sockaddr_from_java(JNIEnv *env, jobject /*InetSocketAddress*/ sockaddr_obj, struct sockaddr **addr, size_t *addr_size)
+static ChiakiErrorCode sockaddr_from_java(JNIEnv *env, jobject sockaddr_obj, struct sockaddr_storage *addr, size_t *addr_size)
 {
+	if(!sockaddr_obj)
+		return CHIAKI_ERR_INVALID_DATA;
 	jclass sockaddr_class = E->GetObjectClass(env, sockaddr_obj);
 	uint16_t port = (uint16_t)E->CallIntMethod(env, sockaddr_obj, E->GetMethodID(env, sockaddr_class, "getPort", "()I"));
 	jobject addr_obj = E->CallObjectMethod(env, sockaddr_obj, E->GetMethodID(env, sockaddr_class, "getAddress", "()Ljava/net/InetAddress;"));
+	if(!addr_obj)
+		return CHIAKI_ERR_INVALID_DATA;
 	jclass addr_class = E->GetObjectClass(env, addr_obj);
-	jbyteArray addr_byte_array = E->CallObjectMethod(env, addr_obj, E->GetMethodID(env, addr_class, "getAddress", "()[B"));
-	jsize addr_byte_array_len = E->GetArrayLength(env, addr_byte_array);
-
-	if(addr_byte_array_len == 4)
-	{
-		struct sockaddr_in *inaddr = CHIAKI_NEW(struct sockaddr_in);
-		if(!inaddr)
-			return CHIAKI_ERR_MEMORY;
-		memset(inaddr, 0, sizeof(*inaddr));
-		inaddr->sin_family = AF_INET;
-		jbyte *bytes = E->GetByteArrayElements(env, addr_byte_array, NULL);
-		memcpy(&inaddr->sin_addr.s_addr, bytes, sizeof(inaddr->sin_addr.s_addr));
-		E->ReleaseByteArrayElements(env, addr_byte_array, bytes, JNI_ABORT);
-		inaddr->sin_port = htons(port);
-
-		*addr = (struct sockaddr *)inaddr;
-		*addr_size = sizeof(*inaddr);
-	}
-	else if(addr_byte_array_len == 0x10)
-	{
-		struct sockaddr_in6 *inaddr6 = CHIAKI_NEW(struct sockaddr_in6);
-		if(!inaddr6)
-			return CHIAKI_ERR_MEMORY;
-		memset(inaddr6, 0, sizeof(*inaddr6));
-		inaddr6->sin6_family = AF_INET6;
-		jbyte *bytes = E->GetByteArrayElements(env, addr_byte_array, NULL);
-		memcpy(&inaddr6->sin6_addr.in6_u, bytes, sizeof(inaddr6->sin6_addr.in6_u));
-		E->ReleaseByteArrayElements(env, addr_byte_array, bytes, JNI_ABORT);
-		inaddr6->sin6_port = htons(port);
-
-		*addr = (struct sockaddr *)inaddr6;
-		*addr_size = sizeof(*inaddr6);
-	}
-	else
+	jbyteArray bytes = E->CallObjectMethod(env, addr_obj, E->GetMethodID(env, addr_class, "getAddress", "()[B"));
+	if(!bytes)
 		return CHIAKI_ERR_INVALID_DATA;
 
+	switch(E->GetArrayLength(env, bytes))
+	{
+		case 4:
+		{
+			struct sockaddr_in v4 = { .sin_family = AF_INET, .sin_port = htons(port) };
+			E->GetByteArrayRegion(env, bytes, 0, sizeof(v4.sin_addr), (jbyte *)&v4.sin_addr);
+			memcpy(addr, &v4, sizeof(v4));
+			*addr_size = sizeof(v4);
+			break;
+		}
+		case 16:
+		{
+			struct sockaddr_in6 v6 = { .sin6_family = AF_INET6, .sin6_port = htons(port) };
+			v6.sin6_scope_id = (uint32_t)E->CallIntMethod(env, addr_obj, E->GetMethodID(env, addr_class, "getScopeId", "()I"));
+			E->GetByteArrayRegion(env, bytes, 0, sizeof(v6.sin6_addr), (jbyte *)&v6.sin6_addr);
+			memcpy(addr, &v6, sizeof(v6));
+			*addr_size = sizeof(v6);
+			break;
+		}
+		default:
+			return CHIAKI_ERR_INVALID_DATA;
+	}
 	return CHIAKI_ERR_SUCCESS;
 }
 
@@ -1108,7 +1104,8 @@ JNIEXPORT void JNICALL JNI_FCN(discoveryServiceCreate)(JNIEnv *env, jobject obj,
 {
 	jclass result_class = E->GetObjectClass(env, result);
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
-	ChiakiDiscoveryServiceOptions options = { 0 };
+	struct sockaddr_storage send_addr = { 0 };
+	ChiakiDiscoveryServiceOptions options = { .send_addr = &send_addr };
 
 	AndroidDiscoveryService *service = CHIAKI_NEW(AndroidDiscoveryService);
 	if(!service)
@@ -1125,7 +1122,7 @@ JNIEXPORT void JNICALL JNI_FCN(discoveryServiceCreate)(JNIEnv *env, jobject obj,
 	options.cb = android_discovery_service_cb;
 	options.cb_user = service;
 
-	err = sockaddr_from_java(env, E->GetObjectField(env, options_obj, E->GetFieldID(env, options_class, "sendAddr", "Ljava/net/InetSocketAddress;")), &options.send_addr, &options.send_addr_size);
+	err = sockaddr_from_java(env, E->GetObjectField(env, options_obj, E->GetFieldID(env, options_class, "sendAddr", "Ljava/net/InetSocketAddress;")), options.send_addr, &options.send_addr_size);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(&global_log, "Failed to get sockaddr from InetSocketAddress");
@@ -1133,8 +1130,8 @@ JNIEXPORT void JNICALL JNI_FCN(discoveryServiceCreate)(JNIEnv *env, jobject obj,
 	}
 
 	service->java_service = E->NewGlobalRef(env, java_service);
-	service->java_service_class = E->GetObjectClass(env, service->java_service);
-	service->java_service_hosts_updated_meth = E->GetMethodID(env, service->java_service_class, "hostsUpdated", "([L"BASE_PACKAGE"/DiscoveryHost;)V");
+	jclass java_service_class = E->GetObjectClass(env, service->java_service);
+	service->java_service_hosts_updated_meth = E->GetMethodID(env, java_service_class, "hostsUpdated", "([L"BASE_PACKAGE"/DiscoveryHost;)V");
 
 	service->host_class = E->NewGlobalRef(env, E->FindClass(env, BASE_PACKAGE"/DiscoveryHost"));
 	service->host_ctor = E->GetMethodID(env, service->host_class, "<init>", "("
@@ -1165,12 +1162,14 @@ JNIEXPORT void JNICALL JNI_FCN(discoveryServiceCreate)(JNIEnv *env, jobject obj,
 		E->DeleteGlobalRef(env, service->host_state_standby);
 		E->DeleteGlobalRef(env, service->host_state_ready);
 		E->DeleteGlobalRef(env, service->host_class);
-		free(service);
-		goto beach;
 	}
 
 beach:
-	free(options.send_addr);
+	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		free(service);
+		service = NULL;
+	}
 	E->SetIntField(env, result, E->GetFieldID(env, result_class, "errorCode", "I"), (jint)err);
 	E->SetLongField(env, result, E->GetFieldID(env, result_class, "ptr", "J"), (jlong)service);
 }
