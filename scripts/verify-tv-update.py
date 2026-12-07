@@ -88,7 +88,7 @@ def inspect(apk, mode, tool_dir, previous_code=29, recovery_cert=None):
     if mode == "reference":
         require(digest == REFERENCE and code == 29 and version == "1.2.1-mibox", "Wrong reference APK")
     else:
-        expected_version = "1.2.2-recovery" if recovery else "1.2.2-mibox"
+        expected_version = {30: "1.2.2-recovery", 31: "1.2.3-recovery"}.get(code) if recovery else "1.2.2-mibox"
         require(version == expected_version and code > previous_code, f"Invalid upgrade version {version} ({code})")
     libraries = native_libraries(apk)
     run(tool_dir, "zipalign", "-c", "-P", "16", "4", apk)
