@@ -2,6 +2,10 @@
 
 O pacote de teste usa `io.github.gustavo14832.momiji.tv.recovery`, código 30 e versão `1.2.2-recovery`. Ele mantém os dados da instalação estável em outro sandbox. Na candidata é necessário registrar os consoles ou usar o importador de inscrições e fazer o login PSN da própria instalação. A gravação de dados pelo Android durante uma atualização de produção ainda exige ensaio sobre uma cópia autorizada da instalação estável.
 
+## Instalação da 1.2.3-recovery
+
+A versão 1.2.3-recovery (código 31) reúne as mudanças de HEVC direto, resposta do controle, estatísticas de vídeo e descoberta de consoles. Na Mi Box com 1.2.1-mibox, ela aparece como uma segunda instalação. Os dados ficam separados. Para usar os consoles já registrados, exporte as inscrições pelo aplicativo anterior e importe-as no novo. Faça o login da PSN no novo aplicativo. Quem já usa a 1.2.2-recovery assinada com o mesmo certificado pode instalar a versão 31 por cima dela.
+
 ## Changelog
 
 - A declaração de relógio usada por `session.c` passou a vir de `chiaki/time.h`. No ARM de 32 bits, a multiplicação de segundos por um milhão agora usa 64 bits desde o primeiro operando.
